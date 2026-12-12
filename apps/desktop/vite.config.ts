@@ -27,8 +27,10 @@ export default defineConfig({
       exclude: ['src/**/*.spec.ts', 'src/**/*.generated.*', 'src/test-fixtures/**'],
       reporter: ['text-summary', 'json-summary'],
       reportsDirectory: '../../.build/coverage/frontend',
-      // About one point under the 2026-12-12 baseline; raise as coverage grows.
-      thresholds: { lines: 71, statements: 71, branches: 79, functions: 69 },
+      // About one point under the main baseline after page tests (lines 80.7%, branches
+      // 80.6%, functions 66.5%). Mounted pages expose their template handlers as functions,
+      // so function coverage reads lower than before they were loaded at all.
+      thresholds: { lines: 79, statements: 79, branches: 79, functions: 65 },
     },
   },
 })
