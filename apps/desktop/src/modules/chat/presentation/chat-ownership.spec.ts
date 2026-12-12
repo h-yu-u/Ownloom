@@ -103,6 +103,40 @@ it('shows older-message read failures without losing the current messages or cur
   expect(gateway.page).toHaveBeenNthCalledWith(2, 'A', 'older')
 })
 
+it('reads older messages once while a read is in progress', async () => {
+  const { controller, gateway } = setup()
+  const response = deferred<Conversation>()
+  vi.mocked(gateway.page!).mockReturnValueOnce(response.promise)
+  controller.nextCursor.value = 'older'
+  const read = controller.loadMore()
+  expect(controller.historyLoading.value).toBe(true)
+  await controller.loadMore()
+  expect(gateway.page).toHaveBeenCalledOnce()
+  response.resolve(conversation('A'))
+  await read
+  expect(controller.historyLoading.value).toBe(false)
+  expect(controller.nextCursor.value).toBeNull()
+})
+
+it('lets the next conversation read older messages while an obsolete read is pending', async () => {
+  const { controller, gateway } = setup()
+  const obsolete = deferred<Conversation>()
+  vi.mocked(gateway.page!)
+    .mockReturnValueOnce(obsolete.promise)
+    .mockResolvedValueOnce(conversation('B'))
+  vi.mocked(gateway.get).mockResolvedValueOnce({ ...conversation('B'), nextCursor: 'b-older' })
+  controller.nextCursor.value = 'a-older'
+  const read = controller.loadMore()
+  await controller.openConversation('B')
+  expect(controller.historyLoading.value).toBe(false)
+  await controller.loadMore()
+  expect(gateway.page).toHaveBeenLastCalledWith('B', 'b-older')
+  obsolete.resolve(conversation('A'))
+  await read
+  expect(controller.historyLoading.value).toBe(false)
+  expect(controller.nextCursor.value).toBeNull()
+})
+
 it.each(['switch', 'leave'] as const)(
   'ignores an obsolete older-message failure after %s',
   async (action) => {

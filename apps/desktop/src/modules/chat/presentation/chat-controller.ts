@@ -317,6 +317,7 @@ export function createChatController(deps: ChatDependencies) {
     busy,
     nextCursor: history.nextCursor,
     historyError: history.error,
+    historyLoading: history.loading,
     loadMore,
     loadWorkspace,
     newConversation,

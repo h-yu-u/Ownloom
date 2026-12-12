@@ -208,9 +208,13 @@ async function continueReply(): Promise<void> {
       </div>
     </header>
     <section class="chat-stage" :class="{ 'is-new': !state.messages.length }" aria-label="对话">
-      <NButton v-if="store.nextCursor" :disabled="pending" @click="store.loadMore">{{
-        store.historyError ? '重试加载更早消息' : '加载更早消息'
-      }}</NButton>
+      <NButton
+        v-if="store.nextCursor"
+        :loading="store.historyLoading"
+        :disabled="pending || store.historyLoading"
+        @click="store.loadMore"
+        >{{ store.historyError ? '重试加载更早消息' : '加载更早消息' }}</NButton
+      >
       <NAlert v-if="store.historyError" type="error" role="alert">
         无法加载更早消息：{{ store.historyError }}
       </NAlert>
