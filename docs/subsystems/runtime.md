@@ -108,7 +108,7 @@ Runtime 事件缓冲存在内存中，实例重启后不承诺继续回放旧游
 
 输入上限 32,768 token，单快照中所有层与草稿特征合计最多 2 GiB，超过上限或无法计量时不保留快照。这不是整个模型推理的内存上限。切换会话或缓存身份、普通聊天、无工具摘要/压缩、模型卸载、Worker 重启及推理取消/失败会清理相应快照。缓存查找失败记录异常类型并回退完整输入；保存失败释放保留快照，当前请求仍可继续使用已经计算的有效工作副本，不重放输入或工具调用。正在执行的预填充分块检查取消信号。
 
-结构化结果的 `cached_tokens` 表示真正从上一请求复用的输入数量，`prefix_cache` 保存当前检查点的 token 数和占用字节。Provider 在流式与非流式 usage 中通过 `prompt_tokens_details.cached_tokens` 返回命中量，Pi transcript 可记录 `cacheRead`；总输入仍包含已缓存 token，输出预算仍按完整上下文计算。缓存减少重复输入处理，不保证提高生成 token/s；本机实测与未覆盖范围见[验证记录](../verification.md#coding-多轮缓存实测)。
+结构化结果的 `cached_tokens` 表示真正从上一请求复用的输入数量，`prefix_cache` 保存当前检查点的 token 数和占用字节。Provider 在流式与非流式 usage 中通过 `prompt_tokens_details.cached_tokens` 返回命中量，Pi transcript 可记录 `cacheRead`；总输入仍包含已缓存 token，输出预算仍按完整上下文计算。缓存减少重复输入处理，不保证提高生成 token/s；本机实测与未覆盖范围见[验证记录](../verification-records.md#coding-多轮缓存实测)。
 
 有有效原生统计的成功结构化结果同时携带可选 `generationStats`。Provider 在成功提交后的 usage-only 流式帧（`choices: []`）附加 `ownloom.generationStats`，非流式成功响应也提供同一扩展；失败或取消不发布成功统计。Host 通过 Pi 原生 `onProviderStreamEvent` 读取该扩展，每次 Provider 请求重置测量归属，只在成功 `assistant.message`（`stop` 或 `toolUse`）事件中保存并交给共享界面展示。没有通过 Pi usage、字符数、流式到达间隔或整个 Coding 运行耗时重算引擎 token/s。
 

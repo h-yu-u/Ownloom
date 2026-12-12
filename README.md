@@ -8,7 +8,7 @@
 
 Chat with local models, create images and speech, and work on code in one desktop application. Download compatible models, bring your own files and projects, and keep your conversations and creations on your Mac.
 
-**English** · [简体中文](README.zh-CN.md) · [Documentation](docs/README.md) · [Contributing](docs/contributors.md) · [License](LICENSE)
+**English** · [简体中文](README.zh-CN.md) · [Documentation (Chinese)](docs/README.md) · [Contributing (Chinese)](docs/contributors.md) · [License](LICENSE)
 
 ## Quick start
 
@@ -71,6 +71,8 @@ For source development and pull requests, start with the [contributor guide](doc
 Model support and release checks are tracked in the [verification matrix](docs/verification.md). Automated tests and packaged smoke checks cover specific paths; they do not establish compatibility with every model, native GUI/Gatekeeper behavior or independent clean-machine acceptance. Developer ID signing and notarization remain separate release work.
 
 ## Documentation
+
+The maintained project documentation is currently written in Chinese; this README is the English overview.
 
 - [User reference](docs/reference.md): workspaces, configuration and local data.
 - [Development](docs/development.md): environment, commands and generation workflows.
