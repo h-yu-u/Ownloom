@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { ref, watch, type Ref } from 'vue'
 import { MediaCache } from '../../../capabilities/media'
 import type { ImageGateway } from '../application/ports'
@@ -9,7 +10,7 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
   const uploading = ref(false)
   const inputError = ref<string | null>(null)
   const inputErrors = ref<Record<string, string>>({})
-  let epoch = 0
+  const ownership = new Ownership()
   watch(
     () => [form.value.referenceIds?.[0], form.value.maskId] as const,
     ([current, mask], [previous, previousMask]) => {
@@ -29,7 +30,7 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
   )
 
   async function restoreInputs(extra: string[] = []): Promise<void> {
-    const owner = epoch
+    const owner = ownership.owner
     const ids = [
       ...new Set([
         ...extra,
@@ -41,15 +42,15 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
       ids.map(async (id) => {
         try {
           const [metadata] = await Promise.all([gateway.metadata(id), media.get(id)])
-          if (owner !== epoch) return
+          if (!ownership.owns(owner)) return
           inputNames.value[id] = metadata.originalName
           delete inputErrors.value[id]
         } catch {
-          if (owner === epoch) inputErrors.value[id] = '引用读取失败，请重试或替换'
+          if (ownership.owns(owner)) inputErrors.value[id] = '引用读取失败，请重试或替换'
         }
       }),
     )
-    if (owner === epoch)
+    if (ownership.owns(owner))
       inputError.value = Object.keys(inputErrors.value).some((id) => ids.includes(id))
         ? '部分参考图片读取失败，图号已保留。'
         : null
@@ -60,7 +61,7 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
       inputError.value = '最多使用 10 张参考图，请先移除不需要的图片。'
       return
     }
-    const owner = epoch
+    const owner = ownership.owner
     uploading.value = true
     inputError.value = null
     try {
@@ -71,16 +72,16 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
         )
           throw new Error('请使用不超过 20 MB 的 PNG、JPEG 或 WebP 图片。')
         const item = await gateway.upload(file)
-        if (owner !== epoch) return
+        if (!ownership.owns(owner)) return
         inputNames.value[item.id] = file.name
         form.value = { ...form.value, referenceIds: [...(form.value.referenceIds ?? []), item.id] }
         await media.get(item.id)
       }
     } catch (cause) {
-      if (owner === epoch)
+      if (ownership.owns(owner))
         inputError.value = cause instanceof Error ? cause.message : '上传失败，请重试。'
     } finally {
-      if (owner === epoch) uploading.value = false
+      if (ownership.owns(owner)) uploading.value = false
     }
   }
   async function setMask(blob: Blob | null): Promise<void> {
@@ -88,13 +89,13 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
       form.value = { ...form.value, maskId: null }
       return
     }
-    const owner = epoch,
+    const owner = ownership.owner,
       source = form.value.referenceIds?.[0]
     uploading.value = true
     inputError.value = null
     try {
       const item = await gateway.upload(new File([blob], 'edit-mask.png', { type: 'image/png' }))
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       if (source !== form.value.referenceIds?.[0]) {
         inputError.value = '原图已改变，请重新涂抹'
         return
@@ -102,9 +103,9 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
       form.value = { ...form.value, maskId: item.id }
       await media.get(item.id)
     } catch {
-      if (owner === epoch) inputError.value = '区域保存失败，请重新涂抹后保存。'
+      if (ownership.owns(owner)) inputError.value = '区域保存失败，请重新涂抹后保存。'
     } finally {
-      if (owner === epoch) uploading.value = false
+      if (ownership.owns(owner)) uploading.value = false
     }
   }
   function removeReference(index: number): void {
@@ -132,7 +133,7 @@ export function createImageInputs(form: Ref<ImageDraft>, gateway: ImageGateway) 
     }
   }
   function disposeInputs(): void {
-    epoch += 1
+    ownership.invalidate()
     uploading.value = false
     media.dispose()
   }

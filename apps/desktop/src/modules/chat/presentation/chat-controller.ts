@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { deriveTaskReadiness } from '../../../capabilities/models'
 import { RequestScope } from '../../../capabilities/requests'
 import { createExportOperation } from '../../../shared/lib/export-operation'
@@ -61,7 +62,7 @@ export function createChatController(deps: ChatDependencies) {
   )
   const busy = computed(() => state.value.status === 'sending')
   const submission = new SubmitChat(deps.gateway)
-  let readEpoch = 0
+  const reads = new Ownership()
   let readAbort: AbortController | undefined
   const view = new RequestScope()
   const drafts = deps.draftFactory?.(conversationId)
@@ -99,32 +100,32 @@ export function createChatController(deps: ChatDependencies) {
   async function openConversation(id: string): Promise<void> {
     if (pending.value) return
     stream.dispose()
-    const epoch = ++readEpoch
+    const epoch = reads.claim()
     const owner = view.owner
     navigating.value = true
     readAbort?.abort()
     readAbort = new AbortController()
     try {
       const item = await deps.gateway.get(id, readAbort.signal)
-      if (epoch === readEpoch && view.owns(owner)) {
+      if (reads.owns(epoch) && view.owns(owner)) {
         present(item)
         await stream.resume()
       }
     } catch (cause) {
-      if (epoch === readEpoch && view.owns(owner)) await stream.resume()
+      if (reads.owns(epoch) && view.owns(owner)) await stream.resume()
       throw cause
     } finally {
-      if (epoch === readEpoch) navigating.value = false
+      if (reads.owns(epoch)) navigating.value = false
     }
   }
   async function loadMore(): Promise<void> {
     const id = conversationId.value,
-      owner = readEpoch,
+      owner = reads.owner,
       viewOwner = view.owner
     if (!id || pending.value || navigating.value || !view.owns(viewOwner)) return
     await history.loadMore(
       id,
-      () => owner === readEpoch && id === conversationId.value && view.owns(viewOwner),
+      () => reads.owns(owner) && id === conversationId.value && view.owns(viewOwner),
     )
   }
   async function loadWorkspace(): Promise<void> {
@@ -166,7 +167,7 @@ export function createChatController(deps: ChatDependencies) {
     pending.value = true
     try {
       const item = await deps.gateway.create(selectedModelId.value)
-      readEpoch += 1
+      reads.invalidate()
       present(item)
       conversations.value = [item, ...conversations.value]
     } finally {
@@ -180,7 +181,7 @@ export function createChatController(deps: ChatDependencies) {
     try {
       await deps.gateway.delete(id)
       drafts?.discard(id)
-      readEpoch += 1
+      reads.invalidate()
       readAbort?.abort()
       conversations.value = conversations.value.filter((item) => item.id !== id)
       if (conversationId.value === id) {
@@ -301,7 +302,7 @@ export function createChatController(deps: ChatDependencies) {
     view.dispose()
     history.error.value = null
     navigating.value = false
-    readEpoch += 1
+    reads.invalidate()
     readAbort?.abort()
   }
   return {

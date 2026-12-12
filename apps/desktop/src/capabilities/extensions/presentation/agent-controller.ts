@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { deriveTaskReadiness } from '../../models'
 import { computed, ref, type Ref } from 'vue'
 import {
@@ -61,13 +62,13 @@ export function createAgentController(deps: Dependencies) {
     void memory.revision.value
     return [...memory.submissions.values()].filter((ticket) => ticket.state === 'unknown')
   })
-  let epoch = 0,
-    disposed = false,
+  const ownership = new Ownership()
+  let disposed = false,
     watching: number | undefined
   let observation = new AbortController()
   const requests = new Set<symbol>()
   async function guard<T>(action: () => Promise<T>): Promise<T | undefined> {
-    const owner = epoch,
+    const owner = ownership.owner,
       token = Symbol()
     requests.add(token)
     pending.value = true
@@ -75,32 +76,32 @@ export function createAgentController(deps: Dependencies) {
     try {
       return await action()
     } catch (cause) {
-      if (owner === epoch && !disposed) error.value = extensionError(cause)
+      if (ownership.owns(owner) && !disposed) error.value = extensionError(cause)
     } finally {
       requests.delete(token)
       pending.value = requests.size > 0
     }
   }
   async function refresh(): Promise<void> {
-    const owner = epoch,
+    const owner = ownership.owner,
       id = sessionId.value
     if (!id) return
     const value = await deps.gateway.snapshot(id)
-    if (owner === epoch && !disposed && sessionId.value === id) snapshot.value = value
+    if (ownership.owns(owner) && !disposed && sessionId.value === id) snapshot.value = value
   }
   async function observe(): Promise<void> {
-    if (watching === epoch || disposed) return
-    const owner = epoch
+    if ((watching !== undefined && ownership.owns(watching)) || disposed) return
+    const owner = ownership.owner
     watching = owner
     try {
-      while (owner === epoch && !disposed) {
+      while (ownership.owns(owner) && !disposed) {
         if (!deps.gateway.events) break
         const batch = await deps.gateway.events(snapshot.value?.watermark ?? 0, observation.signal)
-        if (owner !== epoch || disposed || !snapshot.value) return
+        if (!ownership.owns(owner) || disposed || !snapshot.value) return
         for (const event of batch.events) snapshot.value = projectAgentEvent(snapshot.value, event)
       }
     } catch (cause) {
-      if (owner === epoch && !disposed) error.value = `状态同步中断：${extensionError(cause)}`
+      if (ownership.owns(owner) && !disposed) error.value = `状态同步中断：${extensionError(cause)}`
     } finally {
       if (watching === owner) watching = undefined
     }
@@ -110,7 +111,7 @@ export function createAgentController(deps: Dependencies) {
       error.value = '上次创建结果未知，请刷新会话列表并选择目标，避免重复创建'
       return
     }
-    const owner = epoch,
+    const owner = ownership.owner,
       draft = memory.drafts.get(key.value)
     let session: AgentSession
     try {
@@ -124,7 +125,7 @@ export function createAgentController(deps: Dependencies) {
     }
     sessions.value = [session, ...sessions.value.filter((item) => item.id !== session.id)]
     const bound = memory.drafts.bind(draft, `agent:session:${session.id}`)
-    if (owner === epoch && !disposed) {
+    if (ownership.owns(owner) && !disposed) {
       sessionId.value = session.id
       memory.lastSessionId = session.id
       memory.unboundKey = `agent:new:${crypto.randomUUID()}`
@@ -133,7 +134,7 @@ export function createAgentController(deps: Dependencies) {
     return session.id
   }
   async function commit(ticket: PendingAgentSubmission): Promise<SubmitOutcome> {
-    const owner = epoch,
+    const owner = ownership.owner,
       { request, targetSessionId, draft } = ticket
     ticket.state = 'submitting'
     memory.revision.value++
@@ -143,7 +144,7 @@ export function createAgentController(deps: Dependencies) {
       memory.submissions.delete(request.submissionId)
       memory.revision.value++
       let syncWarning: string | undefined
-      if (owner === epoch && !disposed && targetSessionId === sessionId.value) {
+      if (ownership.owns(owner) && !disposed && targetSessionId === sessionId.value) {
         try {
           await refresh()
           void observe()
@@ -165,7 +166,8 @@ export function createAgentController(deps: Dependencies) {
       if (!(cause instanceof RuntimeError) || cause.status === 0 || cause.status >= 500) {
         ticket.state = 'unknown'
         memory.revision.value++
-        if (owner === epoch && !disposed) error.value = '提交结果未知，请恢复这次提交；原草稿已保留'
+        if (ownership.owns(owner) && !disposed)
+          error.value = '提交结果未知，请恢复这次提交；原草稿已保留'
         return {
           kind: 'failed',
           acceptance: 'unknown',
@@ -176,7 +178,7 @@ export function createAgentController(deps: Dependencies) {
       }
       memory.submissions.delete(request.submissionId)
       memory.revision.value++
-      if (owner === epoch && !disposed) error.value = message
+      if (ownership.owns(owner) && !disposed) error.value = message
       return { kind: 'failed', acceptance: 'not-accepted', message }
     }
   }
@@ -196,7 +198,7 @@ export function createAgentController(deps: Dependencies) {
     if (active.value || pending.value || !text.value.trim() || !modelId.value)
       return { kind: 'blocked', reason: '请选择模型并等待当前任务结束' }
     const initialTarget = sessionId.value,
-      initialOwner = epoch
+      initialOwner = ownership.owner
     const draft = memory.drafts.get(key.value),
       selectedModel = modelId.value,
       selected = copySelection(selection)
@@ -205,7 +207,7 @@ export function createAgentController(deps: Dependencies) {
     let outcome: SubmitOutcome = { kind: 'blocked', reason: '未能创建会话或准备模型' }
     await guard(async () => {
       await deps.verifyModel(selectedModel)
-      if (initialOwner !== epoch || disposed) return
+      if (!ownership.owns(initialOwner) || disposed) return
       const target = initialTarget || (await createSession())
       if (!target) return
       const request = {
@@ -230,9 +232,9 @@ export function createAgentController(deps: Dependencies) {
   }
   async function reviewCreation(): Promise<void> {
     await guard(async () => {
-      const owner = epoch,
+      const owner = ownership.owner,
         items = await deps.gateway.sessions()
-      if (owner !== epoch || disposed) return
+      if (!ownership.owns(owner) || disposed) return
       sessions.value = items
       memory.createReviewed = true
       memory.revision.value++
@@ -264,10 +266,10 @@ export function createAgentController(deps: Dependencies) {
       if (observation.signal.aborted) observation = new AbortController()
       disposed = false
       await guard(async () => {
-        const owner = epoch
+        const owner = ownership.owner
         await deps.refreshModels()
         const items = await deps.gateway.sessions()
-        if (owner !== epoch || disposed) return
+        if (!ownership.owns(owner) || disposed) return
         sessions.value = items
         if (!modelId.value) modelId.value = models.value[0]?.value ?? ''
         if (sessionId.value && !items.some((item) => item.id === sessionId.value)) {
@@ -284,7 +286,7 @@ export function createAgentController(deps: Dependencies) {
     async open(id: string) {
       observation.abort()
       observation = new AbortController()
-      epoch++
+      ownership.invalidate()
       disposed = false
       if (!sessionId.value && memory.drafts.get(memory.unboundKey).text)
         memory.drafts.bind(memory.drafts.get(memory.unboundKey), `agent:session:${id}`)
@@ -329,7 +331,7 @@ export function createAgentController(deps: Dependencies) {
     },
     dispose() {
       observation.abort()
-      epoch++
+      ownership.invalidate()
       disposed = true
       watching = undefined
     },

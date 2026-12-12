@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { ref, type Ref } from 'vue'
 import type { CodingChange, CodingChanges, CodingGateway } from '../application/ports'
 import type { InspectorPanel } from '../domain/inspector'
@@ -20,13 +21,13 @@ export function createCodingInspector(input: {
   const inspectorPending = ref(false)
   const inspectorError = ref<string | null>(null)
   let lastPanel: InspectorPanel = 'changes'
-  let selectionEpoch = 0
-  let epoch = 0,
-    dirty = false
+  const selection = new Ownership()
+  const ownership = new Ownership()
+  let dirty = false
 
   function resetInspector(): void {
-    epoch++
-    selectionEpoch++
+    ownership.invalidate()
+    selection.invalidate()
     dirty = false
     panel.value = null
     changes.value = null
@@ -39,11 +40,12 @@ export function createCodingInspector(input: {
     inspectorError.value = null
   }
   async function load(action: (current: () => boolean) => Promise<void>): Promise<void> {
-    const owner = ++epoch,
+    const owner = ownership.claim(),
       session = input.sessionId.value
     inspectorPending.value = true
     inspectorError.value = null
-    const current = () => owner === epoch && session === input.sessionId.value && !!panel.value
+    const current = () =>
+      ownership.owns(owner) && session === input.sessionId.value && !!panel.value
     try {
       await action(current)
     } catch (error) {
@@ -77,7 +79,7 @@ export function createCodingInspector(input: {
     })
   }
   async function readFile(path: string): Promise<void> {
-    selectionEpoch++
+    selection.invalidate()
     filePath.value = path
     fileContent.value = null
     await load(async (current) => {
@@ -150,9 +152,9 @@ export function createCodingInspector(input: {
     const session = input.sessionId.value
     if (panel.value !== 'files') {
       const opening = inspect('files')
-      const owner = ++selectionEpoch
+      const owner = selection.claim()
       await opening
-      if (owner !== selectionEpoch) return
+      if (!selection.owns(owner)) return
     }
     if (input.sessionId.value !== session || panel.value !== 'files') return
     await readFile(path)

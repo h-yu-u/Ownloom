@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { createDraftRestorer } from '../../../shared/lib/draft-restorer'
 import { restoreImage } from '../domain/restore-image'
 import type { FileExportResult } from '../../../shared/lib/file-export'
@@ -65,14 +66,14 @@ export function createImageController(deps: ImageDependencies) {
   const modelError = computed(() => models.error)
   const hasActiveJob = computed(() => !!activeJob.value && !isTerminal(activeJob.value))
   const poller = new JobPoller()
-  let epoch = 0
+  const ownership = new Ownership()
   let scope = new AbortController()
   let disposed = false
   let polling = false
   async function loadWorkspace(): Promise<void> {
     scope.abort()
     scope = new AbortController()
-    const owner = ++epoch
+    const owner = ownership.claim()
     disposed = false
     history.activate()
     restorer.activate()
@@ -90,7 +91,7 @@ export function createImageController(deps: ImageDependencies) {
           null
       }
       const nextJobs = await deps.gateway.listJobs(scope.signal)
-      if (owner !== epoch || disposed) return
+      if (!ownership.owns(owner) || disposed) return
       jobs.value = nextJobs
       activeJob.value =
         jobs.value.find((item) => !isTerminal(item)) ?? activeJob.value ?? jobs.value[0] ?? null
@@ -100,12 +101,12 @@ export function createImageController(deps: ImageDependencies) {
     } catch (cause) {
       error.value = errorText(cause)
     } finally {
-      if (owner === epoch) loading.value = false
+      if (ownership.owns(owner)) loading.value = false
     }
   }
 
   async function generate(): Promise<boolean> {
-    const owner = epoch
+    const owner = ownership.owner
     if (
       submitting.value ||
       hasActiveJob.value ||
@@ -120,7 +121,7 @@ export function createImageController(deps: ImageDependencies) {
     try {
       const next = await submission.run(form.value)
       if (!next) return false
-      if (owner !== epoch || disposed) return false
+      if (!ownership.owns(owner) || disposed) return false
       activeJob.value = next
       syncError.value = null
       jobs.value = [
@@ -133,20 +134,20 @@ export function createImageController(deps: ImageDependencies) {
       error.value = errorText(cause)
       return false
     } finally {
-      if (owner === epoch) submitting.value = false
+      if (ownership.owns(owner)) submitting.value = false
     }
   }
 
   async function refreshJob(): Promise<void> {
     if (!activeJob.value || polling) return
     poller.stop()
-    const owner = epoch
+    const owner = ownership.owner
     polling = true
     const id = activeJob.value.id
     syncError.value = null
     try {
       const next = await deps.gateway.job(id, scope.signal)
-      if (owner !== epoch || disposed || activeJob.value?.id !== id) return
+      if (!ownership.owns(owner) || disposed || activeJob.value?.id !== id) return
       activeJob.value = next
       poller.recovered()
       jobs.value = [next, ...jobs.value.filter((item) => item.id !== id)]
@@ -157,12 +158,12 @@ export function createImageController(deps: ImageDependencies) {
       } else if (next.state === 'failed') error.value = imageJobError(next.error_code)
       if (!isTerminal(next)) schedulePoll()
     } catch (cause) {
-      if (owner === epoch && !disposed && activeJob.value?.id === id) {
+      if (ownership.owns(owner) && !disposed && activeJob.value?.id === id) {
         syncError.value = `任务状态同步中断：${errorText(cause)}`
         if (hasActiveJob.value) poller.retry(refreshJob, cause)
       }
     } finally {
-      if (owner === epoch) polling = false
+      if (ownership.owns(owner)) polling = false
     }
   }
 
@@ -238,11 +239,11 @@ export function createImageController(deps: ImageDependencies) {
       error.value = '请先导入支持图片编辑的完整模型。'
       return
     }
-    const owner = epoch
+    const owner = ownership.owner
     preparingEdit.value = true
     try {
       const blob = await deps.gateway.image(item.id, scope.signal)
-      if (owner !== epoch || disposed) return
+      if (!ownership.owns(owner) || disposed) return
       form.value = {
         ...form.value,
         modelId: model.id,
@@ -257,9 +258,9 @@ export function createImageController(deps: ImageDependencies) {
       }
       await inputs.uploadReferences([new File([blob], '原作品.png', { type: 'image/png' })])
     } catch (cause) {
-      if (owner === epoch && !disposed) error.value = errorText(cause)
+      if (ownership.owns(owner) && !disposed) error.value = errorText(cause)
     } finally {
-      if (owner === epoch) preparingEdit.value = false
+      if (ownership.owns(owner)) preparingEdit.value = false
     }
   }
 
@@ -271,7 +272,7 @@ export function createImageController(deps: ImageDependencies) {
     submitting.value = false
     preparingEdit.value = false
     cancelling.value = false
-    epoch += 1
+    ownership.invalidate()
     poller.stop()
     polling = false
 

@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { deriveTaskReadiness } from '../../../capabilities/models'
 import type { CodingControllerDependencies } from './coding-controller-ports'
 import { createCodingSubmission } from './coding-submission'
@@ -50,7 +51,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     alive: () => !disposed,
     pending: () => pending.value,
     clearSession: () => {
-      epoch++
+      ownership.invalidate()
       release?.()
       release = undefined
       sessionId.value = ''
@@ -94,16 +95,16 @@ export function createCodingController(deps: CodingControllerDependencies) {
     invalidate: (id) => {
       capabilities.value = capabilities.value.filter((item) => item.id !== id)
     },
-    owner: () => epoch,
-    owns: (owner) => owner === epoch && !disposed,
+    owner: () => ownership.owner,
+    owns: (owner) => ownership.owns(owner) && !disposed,
   })
   submission.setActiveRun(() => active.value?.id ?? '')
   const pendingRequests = new Set<symbol>()
   let disposed = false
-  let epoch = 0,
-    release: (() => void) | undefined
+  const ownership = new Ownership()
+  let release: (() => void) | undefined
   async function guard<T>(action: () => Promise<T>, valid?: () => boolean): Promise<T | undefined> {
-    const owner = epoch
+    const owner = ownership.owner
     const request = Symbol()
     pendingRequests.add(request)
     pending.value = true
@@ -111,7 +112,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     try {
       return await action()
     } catch (cause) {
-      if (owner !== epoch || disposed || valid?.() === false) return undefined
+      if (!ownership.owns(owner) || disposed || valid?.() === false) return undefined
       error.value = codingErrorText(cause)
       if (modelNeedsVerification(cause))
         capabilities.value = capabilities.value.filter((item) => item.id !== selectedModelId.value)
@@ -122,11 +123,11 @@ export function createCodingController(deps: CodingControllerDependencies) {
     }
   }
   async function refresh(): Promise<number> {
-    const owner = epoch,
+    const owner = ownership.owner,
       id = sessionId.value
     if (!id) return 0
     const result = await deps.gateway.snapshot(id)
-    if (owner !== epoch || id !== sessionId.value) return result.watermark
+    if (!ownership.owns(owner) || id !== sessionId.value) return result.watermark
     const previous = snapshot.value?.watermark ?? result.watermark
     if (result.watermark < previous) return previous
     snapshot.value = result
@@ -160,7 +161,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     }
   }
   async function openSession(id: string): Promise<void> {
-    const owner = ++epoch
+    const owner = ownership.claim()
     release?.()
     release = undefined
     sessionId.value = id
@@ -168,21 +169,21 @@ export function createCodingController(deps: CodingControllerDependencies) {
     inspector.resetInspector()
     await guard(async () => {
       const after = await refresh()
-      if (owner !== epoch || disposed || sessionId.value !== id) return
+      if (!ownership.owns(owner) || disposed || sessionId.value !== id) return
       release = deps.observe(
         after,
         refresh,
         (cause) => {
-          if (owner !== epoch || disposed) return
+          if (!ownership.owns(owner) || disposed) return
           error.value = cause instanceof Error ? cause.message : '正在重新连接 Coding'
         },
-        (event) => owner === epoch && !disposed && applyEvent(event),
+        (event) => ownership.owns(owner) && !disposed && applyEvent(event),
       )
     })
   }
   async function loadWorkspace(routeProject?: string, routeSession?: string): Promise<void> {
     disposed = false
-    const owner = ++epoch
+    const owner = ownership.claim()
     release?.()
     release = undefined
     await guard(async () => {
@@ -192,7 +193,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
         deps.gateway.settings(),
         deps.refreshModels(),
       ])
-      if (owner !== epoch || disposed) return
+      if (!ownership.owns(owner) || disposed) return
       projects.value = items
       capabilities.value = caps
       if (!selectedModelId.value)
@@ -200,14 +201,15 @@ export function createCodingController(deps: CodingControllerDependencies) {
           settings.defaultModelId ||
           (caps.find((item) => item.status === 'verified')?.id ?? models.value[0]?.value ?? '')
     })
-    if (owner !== epoch || disposed) return
+    if (!ownership.owns(owner) || disposed) return
     const target = routeProject ?? (projectId.value || projects.value[0]?.id)
-    const selection = projectSelection.generation + 1
-    const selectionEpoch = epoch + (target && target !== projectId.value ? 1 : 0)
+    const selection = projectSelection.nextGeneration
+    // Changing project clears the session once; any other supersession aborts this load.
+    const selectionEpoch = target && target !== projectId.value ? ownership.next : ownership.owner
     if (target) await selectProject(target)
     if (
       disposed ||
-      epoch !== selectionEpoch ||
+      !ownership.owns(selectionEpoch) ||
       (target && selection !== projectSelection.generation)
     )
       return
@@ -225,10 +227,10 @@ export function createCodingController(deps: CodingControllerDependencies) {
   }
   async function newSession(): Promise<CodingSession | undefined> {
     if (!projectId.value) return
-    const owner = epoch,
+    const owner = ownership.owner,
       project = projectId.value
     const session = await guard(() => deps.gateway.create(project))
-    if (!session || owner !== epoch || disposed || project !== projectId.value) return
+    if (!session || !ownership.owns(owner) || disposed || project !== projectId.value) return
     sessions.value = [session, ...sessions.value]
     await openSession(session.id)
     return session
@@ -246,7 +248,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
       submission.drafts.discard(`coding:project:${projectId.value}:session:${id}`)
       sessions.value = sessions.value.filter((item) => item.id !== id)
       if (sessionId.value === id) {
-        epoch++
+        ownership.invalidate()
         release?.()
         sessionId.value = ''
         snapshot.value = null
@@ -301,7 +303,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     projectSelection.dispose()
     pendingRequests.clear()
     pending.value = false
-    epoch++
+    ownership.invalidate()
     release?.()
     release = undefined
     inspector.resetInspector()
