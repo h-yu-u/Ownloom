@@ -8,7 +8,7 @@ dependencies = [
   "uvicorn[standard]>=0.34,<1",
   "pydantic>=2.10,<3",
   "huggingface-hub>=1.5,<2",
-  "pypdf>=6.21.4,<7",
+  "pypdf>=6.21.4,<8",
   "python-docx>=1.2,<2",
   # Pillow 13 imports numbers._IntegralLike through PEP 810 lazy imports, which
   # Python 3.12 lacks; the frozen image engines fail to import (PR #33 bundle check).
