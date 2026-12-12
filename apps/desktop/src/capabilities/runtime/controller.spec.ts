@@ -48,6 +48,72 @@ describe('live resource overview', () => {
     finish(sample)
     await pending
   })
+  it('ignores duplicate Worker restart requests through the follow-up read', async () => {
+    let finishRestart!: () => void
+    let finishMetrics!: (value: RuntimeMetrics) => void
+    const { controller, gateway } = setup(
+      vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finishMetrics = resolve
+          }),
+      ),
+    )
+    gateway.restart.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRestart = resolve
+        }),
+    )
+    const first = controller.restart()
+    const duplicate = controller.restart()
+    expect(gateway.restart).toHaveBeenCalledOnce()
+    expect(controller.restartPending.value).toBe(true)
+    await duplicate
+    finishRestart()
+    await vi.waitFor(() => expect(gateway.metrics).toHaveBeenCalledOnce())
+    expect(controller.restartPending.value).toBe(true)
+    await controller.restart()
+    expect(gateway.restart).toHaveBeenCalledOnce()
+    finishMetrics(sample)
+    await first
+    expect(controller.restartPending.value).toBe(false)
+  })
+
+  it('reads Runtime state again when a background poll overlapped the restart', async () => {
+    const reads: Array<(value: RuntimeMetrics) => void> = []
+    const { controller, gateway } = setup(
+      vi.fn(() => new Promise<RuntimeMetrics>((resolve) => reads.push(resolve))),
+    )
+    gateway.restart.mockResolvedValue(undefined)
+    const poll = controller.poll()
+    const restart = controller.restart()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(gateway.metrics).toHaveBeenCalledOnce()
+    expect(controller.restartPending.value).toBe(true)
+    reads[0]!({ ...sample, worker_restarts: 0 })
+    await poll
+    await vi.waitFor(() => expect(gateway.metrics).toHaveBeenCalledTimes(2))
+    expect(controller.loading.value).toBe(true)
+    expect(controller.restartPending.value).toBe(true)
+    reads[1]!({ ...sample, worker_restarts: 1 })
+    await restart
+    expect(controller.metrics.value?.worker_restarts).toBe(1)
+    expect(controller.restartPending.value).toBe(false)
+  })
+
+  it('permits an explicit retry after a failed Worker restart', async () => {
+    const { controller, gateway } = setup()
+    gateway.restart.mockRejectedValueOnce(new Error('restart failed')).mockResolvedValue(undefined)
+    await expect(controller.restart()).rejects.toThrow('restart failed')
+    expect(controller.restartPending.value).toBe(false)
+    expect(gateway.metrics).not.toHaveBeenCalled()
+    await controller.restart()
+    expect(gateway.restart).toHaveBeenCalledTimes(2)
+    expect(gateway.metrics).toHaveBeenCalledOnce()
+    expect(controller.restartPending.value).toBe(false)
+  })
+
   it('clears outdated usage when refresh fails and distinguishes a stopped Worker', async () => {
     const { controller, gateway } = setup()
     gateway.metrics.mockResolvedValueOnce({ ...sample, worker_memory_bytes: 0 })
