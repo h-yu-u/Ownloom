@@ -1,24 +1,17 @@
 import { Ownership } from '../../../shared/lib/ownership'
 import { deriveTaskReadiness } from '../../../capabilities/models'
 import { RequestScope } from '../../../capabilities/requests'
-import { createExportOperation } from '../../../shared/lib/export-operation'
 import type { FileExportResult } from '../../../shared/lib/file-export'
 import type { ExtensionSelection } from '@mlx-studio/api-client'
 import { computed, ref, type Ref } from 'vue'
-import type {
-  Conversation,
-  ConversationPatch,
-  ModelSummary,
-  RuntimeEvent,
-} from '@mlx-studio/api-client'
-import { conversationTitle } from '../domain/conversation-list'
-import { formatConversation } from '../domain/export-conversation'
+import type { Conversation, ModelSummary, RuntimeEvent } from '@mlx-studio/api-client'
 import { SubmitChat, submissionAttachments } from '../application/submit-chat'
 import { initialChatState, type ChatState } from '../domain/chat-state'
 import type { ChatGateway } from '../application/ports'
 import { createChatStream } from './chat-stream-controller'
 import type { createChatDraftController } from './chat-draft-controller'
 import { createChatAttempts } from './chat-attempts'
+import { createChatConversationActions } from './chat-conversation-actions'
 import { createChatHistory } from './chat-history'
 import { projectConversation, projectSubmission } from './chat-projection'
 
@@ -90,6 +83,15 @@ export function createChatController(deps: ChatDependencies) {
     start: stream.start,
   })
 
+  const actions = createChatConversationActions({
+    gateway: deps.gateway,
+    conversations,
+    conversationId,
+    state,
+    pending,
+    blocked: () => busy.value || pending.value || navigating.value,
+    exportText: deps.exportText,
+  })
   function present(item: Conversation, selectModel = true): void {
     history.reset(item.nextCursor ?? null)
     drafts?.restore(item)
@@ -197,23 +199,6 @@ export function createChatController(deps: ChatDependencies) {
   async function clearConversation(): Promise<void> {
     if (conversationId.value) await deleteConversation(conversationId.value)
   }
-  async function updateConversation(id: string, patch: ConversationPatch): Promise<void> {
-    if (busy.value || pending.value || navigating.value) return
-    pending.value = true
-    try {
-      const updated = await deps.gateway.update(id, patch)
-      conversations.value = conversations.value.map((item) => (item.id === id ? updated : item))
-    } finally {
-      pending.value = false
-    }
-  }
-  async function renameConversation(id: string, title: string): Promise<void> {
-    await updateConversation(id, { title: conversationTitle(title) })
-  }
-  async function toggleConversationPin(id: string): Promise<void> {
-    const item = conversations.value.find((entry) => entry.id === id)
-    if (item) await updateConversation(id, { pinned: !item.pinned })
-  }
   async function submissionConversation(modelId: string, owner: number): Promise<string> {
     if (conversationId.value) return conversationId.value
     const item = await deps.gateway.create(modelId)
@@ -284,19 +269,8 @@ export function createChatController(deps: ChatDependencies) {
       temperature.value = 0.7
     }
   }
-  const exporting = createExportOperation()
-  async function exportConversation() {
-    const title =
-      conversations.value.find((item) => item.id === conversationId.value)?.title ?? '本地对话'
-    const content = formatConversation(title, state.value.messages)
-    return exporting.run({
-      id: conversationId.value ?? 'new',
-      read: async () => new Blob([content]),
-      write: (_blob, signal) => deps.exportText(content, 'ownloom-conversation.md', signal),
-    })
-  }
   function dispose(): void {
-    exporting.invalidate()
+    actions.dispose()
     stream.dispose()
     drafts?.disposePreview()
     view.dispose()
@@ -324,14 +298,14 @@ export function createChatController(deps: ChatDependencies) {
     newConversation,
     clearConversation,
     deleteConversation,
-    renameConversation,
-    toggleConversationPin,
+    renameConversation: actions.renameConversation,
+    toggleConversationPin: actions.toggleConversationPin,
     openConversation,
     send,
     cancel,
     resetParameters,
-    exportConversation,
-    exportPending: exporting.pending,
+    exportConversation: actions.exportConversation,
+    exportPending: actions.exportPending,
     dispose,
     drafts,
     phase: stream.phase,
