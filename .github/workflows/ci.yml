@@ -83,10 +83,10 @@ jobs:
           retention-days: 14
 
   dependency-audit:
-    # Report only: advisories without a compatible fix must not block unrelated PRs.
+    # Report only: each step may fail and is shown as such, but the job stays green so
+    # advisories without a compatible fix do not block unrelated PRs.
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -99,9 +99,10 @@ jobs:
           node-version: 22
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - name: Audit production JavaScript dependencies
+        continue-on-error: true
         run: pnpm audit --prod --audit-level moderate
       - name: Audit locked Runtime dependencies
-        if: always()
+        continue-on-error: true
         run: |
           uv export --project services/runtime --frozen --no-hashes --no-dev --all-extras \
             --no-emit-project > runtime-requirements.txt
