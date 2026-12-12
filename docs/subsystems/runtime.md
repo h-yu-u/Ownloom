@@ -26,7 +26,7 @@ Python Supervisor 提供认证 HTTP/SSE、产品用例、模型目录、任务�
 
 ## 启动与连接
 
-Tauri 启动时创建会话 Token、确定应用数据目录，启动固定开发入口或包内 Sidecar。Supervisor 绑定 `127.0.0.1` 的随机端口，在服务就绪后向 stdout 输出 `runtime.ready` 帧，包含端口、PID 和 `protocol_version`，不包含 Token。
+Tauri 启动时创建会话 Token、确定应用数据目录，启动固定开发入口或包内 Sidecar。Supervisor 绑定 `127.0.0.1` 的随机端口，在服务就绪后向 stdout 输出 `runtime.ready` 帧，包含端口、PID 和 `protocol_version`，不包含 Token。推理 Worker 与附件解析子进程不联网，只按[白名单](../../services/runtime/src/mlx_studio_runtime/adapters/child_environment.py)继承系统、区域、PyInstaller、MLX/Metal 与 Hugging Face 离线配置相关的环境变量；名称含 TOKEN、SECRET、PASSWORD、API_KEY 或 CREDENTIAL 的变量一律不传递。模型下载子进程需要网络与代理配置，仍只移除两个 Runtime Token。
 
 桌面壳校验握手并保存连接代际。前端通过原生命令取得连接信息，再访问 `/internal/v1`。重启后旧代际的连接与失败回调都不能覆盖新实例；连接故障不应让界面继续使用旧 Token。
 

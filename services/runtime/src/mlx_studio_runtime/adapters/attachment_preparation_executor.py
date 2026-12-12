@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from mlx_studio_runtime.adapters.child_environment import offline_child_environment
 from mlx_studio_runtime.adapters.memory_probe import read_memory
 from mlx_studio_runtime.domain.errors import RuntimeErrorInfo, RuntimeFault
 
@@ -63,9 +64,7 @@ class PreparationExecutor:
                 await asyncio.gather(communication, return_exceptions=True)
 
     async def _spawn(self) -> asyncio.subprocess.Process:
-        environment = os.environ.copy()
-        for key in ("MLX_STUDIO_SESSION_TOKEN", "MLX_STUDIO_EXTERNAL_API_TOKEN"):
-            environment.pop(key, None)
+        environment = offline_child_environment(os.environ)
         environment["PYTHONPATH"] = str(self.runtime_source)
         arguments = (
             [sys.executable, "--prepare"]

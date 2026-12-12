@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from mlx_studio_runtime import PROTOCOL_VERSION
+from mlx_studio_runtime.adapters.child_environment import offline_child_environment
 from mlx_studio_runtime.domain.worker_protocol import LIMITS, MAX_FRAME_BYTES, MAX_RESULT_BYTES
 
 
@@ -46,9 +47,7 @@ class WorkerHost:
     async def start(self) -> None:
         if self.process and self.process.returncode is None:
             return
-        env = os.environ.copy()
-        env.pop("MLX_STUDIO_SESSION_TOKEN", None)
-        env.pop("MLX_STUDIO_EXTERNAL_API_TOKEN", None)
+        env = offline_child_environment(os.environ)
         if self.image_output_root is not None:
             env["MLX_STUDIO_IMAGE_OUTPUT_ROOT"] = str(self.image_output_root)
         if self.audio_root is not None:
