@@ -12,3 +12,9 @@ allowBuilds:
 # Keep workspace installs reproducible across interactive and sandboxed shells.
 enableGlobalVirtualStore: false
 storeDir: .build/pnpm-store
+
+# Security floors for exact pins inside third-party Coding Host packages.
+# Remove an entry once the upstream package ships the fixed version itself.
+overrides:
+  undici@8: ^8.12.2
+  cross-spawn@7: ^7.1.1
