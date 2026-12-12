@@ -1,3 +1,4 @@
+import { Ownership } from '../../shared/lib/ownership'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { ModelSummary } from '@mlx-studio/api-client'
@@ -7,20 +8,21 @@ export const useModelDirectoryState = defineStore('model-directory', () => {
   const items = ref<ModelSummary[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
-  let epoch = 0
+  const ownership = new Ownership()
   async function refresh(load: () => Promise<ModelSummary[]>): Promise<void> {
-    const owner = ++epoch
+    const owner = ownership.claim()
     loading.value = true
     try {
       const result = await load()
-      if (owner === epoch) {
+      if (ownership.owns(owner)) {
         items.value = result
         error.value = null
       }
     } catch (cause) {
-      if (owner === epoch) error.value = cause instanceof Error ? cause.message : '读取模型列表失败'
+      if (ownership.owns(owner))
+        error.value = cause instanceof Error ? cause.message : '读取模型列表失败'
     } finally {
-      if (owner === epoch) loading.value = false
+      if (ownership.owns(owner)) loading.value = false
     }
   }
   return { items, loading, error, refresh }

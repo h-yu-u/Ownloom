@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { SubmissionIdentity } from '../../requests'
 import { computed, ref, type Ref } from 'vue'
 import type {
@@ -24,12 +25,12 @@ export function createAssistantController(deps: AssistantDependencies) {
       .map((model) => ({ label: model.displayName, value: model.id })),
   )
   const identity = new SubmissionIdentity()
-  let epoch = 0
+  const ownership = new Ownership()
   async function generate(
     input: Omit<TextAssistantRequest, 'modelId' | 'submissionId'>,
   ): Promise<void> {
     if (pending.value) return
-    const owner = ++epoch
+    const owner = ownership.claim()
     pending.value = true
     error.value = ''
     try {
@@ -38,13 +39,13 @@ export function createAssistantController(deps: AssistantDependencies) {
         modelId: modelId.value,
         submissionId: identity.for({ ...input, modelId: modelId.value }),
       })
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       job.value = first
       while (['queued', 'preparing', 'running', 'cancelling'].includes(job.value.state)) {
         await new Promise((resolve) => setTimeout(resolve, 250))
-        if (owner !== epoch) return
+        if (!ownership.owns(owner)) return
         const next = await deps.gateway.get(job.value.jobId)
-        if (owner !== epoch) return
+        if (!ownership.owns(owner)) return
         job.value = next
       }
       if (job.value.state === 'succeeded') {
@@ -52,9 +53,9 @@ export function createAssistantController(deps: AssistantDependencies) {
         identity.clear()
       } else if (job.value.errorCode) error.value = extensionError(new Error(job.value.errorCode))
     } catch (cause) {
-      if (owner === epoch) error.value = extensionError(cause)
+      if (ownership.owns(owner)) error.value = extensionError(cause)
     } finally {
-      if (owner === epoch) pending.value = false
+      if (ownership.owns(owner)) pending.value = false
     }
   }
   return {
@@ -70,17 +71,17 @@ export function createAssistantController(deps: AssistantDependencies) {
       if (!modelId.value) modelId.value = models.value[0]?.value ?? ''
     },
     async cancel() {
-      const owner = epoch
+      const owner = ownership.owner
       try {
         if (!job.value) return
         const result = await deps.gateway.cancel(job.value.jobId)
-        if (owner === epoch) job.value = result
+        if (ownership.owns(owner)) job.value = result
       } catch (cause) {
-        if (owner === epoch) error.value = extensionError(cause)
+        if (ownership.owns(owner)) error.value = extensionError(cause)
       }
     },
     dispose() {
-      epoch++
+      ownership.invalidate()
     },
   }
 }

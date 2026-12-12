@@ -1,3 +1,4 @@
+import { Ownership } from '../../shared/lib/ownership'
 import { computed, ref } from 'vue'
 import type { WebSettings, WebSettingsUpdate, WebTestResult } from '@mlx-studio/api-client'
 import type { SaveOutcome } from '../../shared/lib/save-outcome'
@@ -31,7 +32,7 @@ export function createWebSearchController(gateway: WebSearchGateway) {
     () => baseUrl.value !== (settings.value?.baseUrl ?? 'https://api.tavily.com') || !!apiKey.value,
   )
   const pending = computed(() => loadPending.value || savePending.value || testPending.value)
-  let epoch = 0
+  const ownership = new Ownership()
   const errorText = (cause: unknown) =>
     cause instanceof Error ? cause.message : '联网设置请求失败'
   function reset(): void {
@@ -40,20 +41,20 @@ export function createWebSearchController(gateway: WebSearchGateway) {
   }
   async function load(): Promise<void> {
     if (pending.value) return
-    const owner = ++epoch,
+    const owner = ownership.claim(),
       hadEdits = dirty.value
     loadPending.value = true
     error.value = ''
     try {
       const value = await gateway.get()
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       settings.value = value
       if (!hadEdits) reset()
       verification.value = { kind: 'untested' }
     } catch (cause) {
-      if (owner === epoch) error.value = errorText(cause)
+      if (ownership.owns(owner)) error.value = errorText(cause)
     } finally {
-      if (owner === epoch) loadPending.value = false
+      if (ownership.owns(owner)) loadPending.value = false
     }
   }
   async function save(value?: WebSettingsUpdate): Promise<SaveOutcome<WebSettings>> {
@@ -88,14 +89,14 @@ export function createWebSearchController(gateway: WebSearchGateway) {
   async function test(): Promise<boolean> {
     if (pending.value || dirty.value || !settings.value?.credentialConfigured) return false
     const config = { ...settings.value },
-      owner = ++epoch
+      owner = ownership.claim()
     testPending.value = true
     error.value = ''
     verification.value = { kind: 'testing', configId: config.id, revision: config.revision }
     try {
       const result = await gateway.test(config.id, config.revision)
       if (
-        owner !== epoch ||
+        !ownership.owns(owner) ||
         settings.value?.id !== config.id ||
         settings.value?.revision !== config.revision
       )
@@ -112,7 +113,7 @@ export function createWebSearchController(gateway: WebSearchGateway) {
       if (!result.ok) error.value = '此配置测试失败'
       return result.ok
     } catch (cause) {
-      if (owner === epoch) {
+      if (ownership.owns(owner)) {
         error.value = errorText(cause)
         verification.value = {
           kind: 'failed',
@@ -123,7 +124,7 @@ export function createWebSearchController(gateway: WebSearchGateway) {
       }
       return false
     } finally {
-      if (owner === epoch) testPending.value = false
+      if (ownership.owns(owner)) testPending.value = false
     }
   }
   return {

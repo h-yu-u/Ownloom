@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Ownership } from '../../../shared/lib/ownership'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { NButton, NImage } from 'naive-ui'
 import { MediaCache } from '../media-cache'
@@ -43,10 +44,10 @@ watch(selected, (value) => {
       : value.startsWith('artifact:')
         ? `image:${value.slice(9)}`
         : ''
-  const owner = epoch
+  const owner = ownership.owner
   if (key)
     void previews.get(key).catch(() => {
-      if (owner === epoch) error.value = '预览读取失败，仍可重试选择资产'
+      if (ownership.owns(owner)) error.value = '预览读取失败，仍可重试选择资产'
     })
 })
 function previewKey(option: AssetOptionView): string {
@@ -64,8 +65,8 @@ const summary = computed(() =>
     )
     .join('、'),
 )
-let epoch = 0,
-  revision = 0,
+const ownership = new Ownership()
+let revision = 0,
   offset = 0
 let captured: { target: string; revision: number } | undefined
 let uploadIdentity:
@@ -82,22 +83,22 @@ watch(
 )
 async function metadata(): Promise<void> {
   if (props.kind === 'voice') return
-  const owner = epoch
+  const owner = ownership.owner
   await Promise.allSettled(
     props.ids.map(async (id) => {
       const item = await gateway.metadata(id)
-      if (owner === epoch) names.value[id] = item.originalName
+      if (ownership.owns(owner)) names.value[id] = item.originalName
     }),
   )
 }
 async function load(reset = true): Promise<void> {
-  const owner = epoch
+  const owner = ownership.owner
   loading.value = true
   error.value = ''
   try {
     if (props.kind === 'voice') {
       const voices = await gateway.voices()
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       options.value = voices.map((voice) => ({
         key: voice.id,
         name: voice.name,
@@ -111,7 +112,7 @@ async function load(reset = true): Promise<void> {
       }
     } else if (props.kind === 'image') {
       const page = await gateway.images(reset ? 0 : offset)
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       const next: AssetOptionView[] = page.map((item) => ({
         key: `artifact:${item.id}`,
         name: item.prompt.slice(0, 80),
@@ -124,13 +125,13 @@ async function load(reset = true): Promise<void> {
       hasMore.value = page.length === 24
     }
   } catch (cause) {
-    if (owner === epoch) error.value = cause instanceof Error ? cause.message : '读取资产失败'
+    if (ownership.owns(owner)) error.value = cause instanceof Error ? cause.message : '读取资产失败'
   } finally {
-    if (owner === epoch) loading.value = false
+    if (ownership.owns(owner)) loading.value = false
   }
 }
 async function open(): Promise<void> {
-  epoch++
+  ownership.invalidate()
   show.value = true
   captured = { target: props.targetKey, revision }
   selected.value = null
@@ -140,7 +141,7 @@ async function open(): Promise<void> {
   await load()
 }
 function close(): void {
-  epoch++
+  ownership.invalidate()
   show.value = false
   pending.value = false
   loading.value = false
@@ -150,7 +151,7 @@ function close(): void {
 function valid(owner: number): boolean {
   return (
     show.value &&
-    owner === epoch &&
+    ownership.owns(owner) &&
     captured?.target === props.targetKey &&
     captured.revision === revision
   )
@@ -165,7 +166,7 @@ async function confirm(): Promise<void> {
   if (pending.value || !selected.value) return
   const option = options.value.find((item) => item.key === selected.value)
   if (!option?.selectable) return
-  const owner = epoch
+  const owner = ownership.owner
   if (option.selection.kind === 'voice') {
     adopt(option.selection.voiceId, option.name, owner)
     return
@@ -191,7 +192,7 @@ async function confirm(): Promise<void> {
   } catch (cause) {
     if (valid(owner)) error.value = cause instanceof Error ? cause.message : '准备引用失败，请重试'
   } finally {
-    if (owner === epoch) pending.value = false
+    if (ownership.owns(owner)) pending.value = false
   }
 }
 async function upload(file: File): Promise<void> {
@@ -208,7 +209,7 @@ async function upload(file: File): Promise<void> {
     error.value = '最多使用 10 张参考图'
     return
   }
-  const owner = epoch
+  const owner = ownership.owner
   pending.value = true
   const identity = { uploadId: crypto.randomUUID(), draftId: crypto.randomUUID(), revision }
   try {
@@ -217,7 +218,7 @@ async function upload(file: File): Promise<void> {
   } catch (cause) {
     if (valid(owner)) error.value = cause instanceof Error ? cause.message : '上传失败'
   } finally {
-    if (owner === epoch) pending.value = false
+    if (ownership.owns(owner)) pending.value = false
   }
 }
 onUnmounted(close)

@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { computed, reactive, ref, type Ref } from 'vue'
 import type { AudioAsset, AudioGateway, Voice, VoiceInput, VoicePatch } from '../application/ports'
 import { MediaCache } from '../../../capabilities/media'
@@ -33,7 +34,7 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
     },
     4,
   )
-  let epoch = 0
+  const ownership = new Ownership()
   let pending: string | undefined
   let saving: string | undefined
   const orphans = new Set<string>()
@@ -54,19 +55,20 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
   }
   async function perform(run: () => Promise<void>): Promise<void> {
     if (busy.value) return
-    const owner = epoch
+    const owner = ownership.owner
     busy.value = true
     error.value = null
     try {
       await run()
     } catch (cause) {
-      if (owner === epoch) error.value = cause instanceof Error ? cause.message : '音色操作失败'
+      if (ownership.owns(owner))
+        error.value = cause instanceof Error ? cause.message : '音色操作失败'
     } finally {
-      if (owner === epoch) busy.value = false
+      if (ownership.owns(owner)) busy.value = false
     }
   }
   async function upload(file: File): Promise<void> {
-    const owner = epoch
+    const owner = ownership.owner
     await perform(async () => {
       if (pending) {
         await clean(pending)
@@ -75,7 +77,7 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
       reference.value = null
       form.value.reference_asset_id = ''
       const asset = await gateway.upload(file)
-      if (owner !== epoch) {
+      if (!ownership.owns(owner)) {
         await clean(asset.id)
         return
       }
@@ -89,7 +91,7 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
   }
   async function save(): Promise<Voice | undefined> {
     let created: Voice | undefined
-    const owner = epoch
+    const owner = ownership.owner
     await perform(async () => {
       if (
         !consent.value ||
@@ -104,7 +106,7 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
       try {
         voice = await gateway.createVoice({ ...form.value })
       } catch (cause) {
-        if (owner !== epoch) await clean(asset)
+        if (!ownership.owns(owner)) await clean(asset)
         throw cause
       } finally {
         if (saving === asset) saving = undefined
@@ -112,7 +114,7 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
       if (pending === asset) pending = undefined
       created = voice
       voices.value = [voice, ...voices.value.filter((item) => item.id !== voice.id)]
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       reference.value = null
       form.value = empty()
       consent.value = false
@@ -121,24 +123,24 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
   }
   async function update(id: string, patch: VoicePatch): Promise<boolean> {
     let saved = false
-    const owner = epoch
+    const owner = ownership.owner
     await perform(async () => {
       const next = await gateway.updateVoice(id, { ...patch })
       saved = true
-      if (owner === epoch)
+      if (ownership.owns(owner))
         voices.value = voices.value.map((voice) => (voice.id === id ? next : voice))
     })
     return saved
   }
   async function remove(id: string, complete: boolean): Promise<void> {
-    const owner = epoch
+    const owner = ownership.owner
     await perform(async () => {
       await gateway.deleteVoice(id, complete)
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       voices.value = voices.value.filter((voice) => voice.id !== id)
       if (complete) {
         const next = await gateway.references()
-        if (owner !== epoch) return
+        if (!ownership.owns(owner)) return
         references.value = next
       }
       media.dispose()
@@ -150,16 +152,16 @@ export function createVoiceController(gateway: AudioGateway, voices: Ref<Voice[]
     })
   }
   async function removeReference(id: string): Promise<void> {
-    const owner = epoch
+    const owner = ownership.owner
     await perform(async () => {
       await gateway.deleteAsset(id)
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       references.value = references.value.filter((asset) => asset.id !== id)
       media.dispose()
     })
   }
   function dispose(): void {
-    epoch++
+    ownership.invalidate()
     busy.value = false
     media.dispose()
     if (pending && pending !== saving) {

@@ -1,3 +1,4 @@
+import { Ownership } from './ownership'
 import { computed, ref } from 'vue'
 import type { ExportActionResult, FileExportResult } from './file-export'
 
@@ -5,7 +6,7 @@ import type { ExportActionResult, FileExportResult } from './file-export'
 export function createExportOperation() {
   const pending = ref<Record<string, symbol>>({})
   const lifetimes = new Set<AbortController>()
-  let generation = 0
+  const ownership = new Ownership()
   async function run(input: {
     id: string
     read(): Promise<Blob>
@@ -13,7 +14,7 @@ export function createExportOperation() {
   }): Promise<ExportActionResult> {
     if (pending.value[input.id]) return { kind: 'blocked', reason: '正在导出此文件' }
     const action = Symbol(),
-      owner = generation
+      owner = ownership.owner
     const lifetime = new AbortController()
     lifetimes.add(lifetime)
     pending.value = { ...pending.value, [input.id]: action }
@@ -22,14 +23,14 @@ export function createExportOperation() {
       try {
         blob = await input.read()
       } catch (cause) {
-        if (owner !== generation) return { kind: 'obsolete' }
+        if (!ownership.owns(owner)) return { kind: 'obsolete' }
         return {
           kind: 'failed',
           code: 'read-failed',
           message: cause instanceof Error ? cause.message : '读取导出内容失败',
         }
       }
-      if (owner !== generation) return { kind: 'obsolete' }
+      if (!ownership.owns(owner)) return { kind: 'obsolete' }
       try {
         return await input.write(blob, lifetime.signal)
       } catch (cause) {
@@ -50,7 +51,7 @@ export function createExportOperation() {
     }
   }
   function invalidate(): void {
-    generation++
+    ownership.invalidate()
     for (const lifetime of lifetimes) lifetime.abort()
     lifetimes.clear()
     pending.value = {}

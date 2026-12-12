@@ -1,16 +1,18 @@
+import { Ownership } from '../../shared/lib/ownership'
+
 /** Abort reduces work; generation ownership keeps late replies from changing a new view. */
 export class RequestScope {
-  private generation = 0
+  private ownership = new Ownership()
   private abort = new AbortController()
   private disposed = false
   get owner(): number {
-    return this.generation
+    return this.ownership.owner
   }
   get signal(): AbortSignal {
     return this.abort.signal
   }
   owns(owner: number): boolean {
-    return !this.disposed && owner === this.generation
+    return !this.disposed && this.ownership.owns(owner)
   }
   reset(): void {
     this.dispose()
@@ -19,7 +21,7 @@ export class RequestScope {
   }
   dispose(): void {
     this.disposed = true
-    this.generation++
+    this.ownership.invalidate()
     this.abort.abort()
   }
 }

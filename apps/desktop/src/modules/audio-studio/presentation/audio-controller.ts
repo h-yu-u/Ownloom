@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { createDraftRestorer } from '../../../shared/lib/draft-restorer'
 import { restoreSpeech } from '../application/restore-speech'
 import type { FileExportResult } from '../../../shared/lib/file-export'
@@ -66,8 +67,8 @@ export function createAudioController(deps: Dependencies) {
     remove,
   } = history
   const poller = new JobPoller()
-  let epoch = 0,
-    disposed = false
+  const ownership = new Ownership()
+  let disposed = false
   let scope = new AbortController()
   const submit = new SubmitSpeech(deps.gateway, () => crypto.randomUUID())
   let polling = false
@@ -91,13 +92,13 @@ export function createAudioController(deps: Dependencies) {
     deriveSpeechReadiness(form.value, deps.directory.items, voices.value),
   )
   async function action(run: (owner: number) => Promise<void>): Promise<boolean> {
-    const owner = epoch
+    const owner = ownership.owner
     error.value = null
     try {
       await run(owner)
-      return owner === epoch && !disposed
+      return ownership.owns(owner) && !disposed
     } catch (cause) {
-      if (owner === epoch && !disposed)
+      if (ownership.owns(owner) && !disposed)
         error.value = cause instanceof Error ? cause.message : '语音工作区请求失败'
       return false
     }
@@ -108,7 +109,7 @@ export function createAudioController(deps: Dependencies) {
     history.activate()
     restorer.activate()
     scope = new AbortController()
-    const owner = epoch
+    const owner = ownership.owner
     loading.value = true
     await action(async () => {
       const [, nextVoices, nextJobs, nextReferences] = await Promise.all([
@@ -117,7 +118,7 @@ export function createAudioController(deps: Dependencies) {
         deps.gateway.jobs(scope.signal),
         deps.gateway.references(scope.signal),
       ])
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       voices.value = nextVoices
       library.references = nextReferences
       jobs.value = nextJobs
@@ -143,9 +144,9 @@ export function createAudioController(deps: Dependencies) {
       )
         await history.select(activeJob.value.artifact_id, false)
       await loadHistory(true)
-      if (owner === epoch && busy.value) poller.schedule(refreshJob)
+      if (ownership.owns(owner) && busy.value) poller.schedule(refreshJob)
     })
-    if (owner === epoch) loading.value = false
+    if (ownership.owns(owner)) loading.value = false
   }
   async function generate(): Promise<void> {
     if (
@@ -158,25 +159,25 @@ export function createAudioController(deps: Dependencies) {
       return
     submittedSelection = history.getSelectionRevision()
     submitting.value = true
-    const owner = epoch
+    const owner = ownership.owner
     await action(async () => {
       const job = await submit.execute(form.value, deps.directory.items)
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       activeJob.value = job
       jobs.value = [job, ...jobs.value.filter((item) => item.id !== job.id)]
       poller.schedule(refreshJob)
     })
-    if (owner === epoch) submitting.value = false
+    if (ownership.owns(owner)) submitting.value = false
   }
   async function refreshJob(): Promise<void> {
     if (polling || disposed || !activeJob.value) return
     polling = true
     poller.stop()
-    const owner = epoch,
+    const owner = ownership.owner,
       id = activeJob.value.id
     try {
       const job = await deps.gateway.job(id, scope.signal)
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       activeJob.value = job
       jobs.value = jobs.value.map((item) => (item.id === id ? job : item))
       syncError.value = null
@@ -189,18 +190,18 @@ export function createAudioController(deps: Dependencies) {
       if (job.state === 'failed') error.value = audioFailure(job.error_code)
       if (terminal(job)) {
         const nextJobs = await deps.gateway.jobs(scope.signal)
-        if (owner !== epoch) return
+        if (!ownership.owns(owner)) return
         jobs.value = nextJobs
         activeJob.value = nextJobs.find((item) => !terminal(item)) ?? job
       }
       if (busy.value) poller.schedule(refreshJob)
     } catch (cause) {
-      if (owner === epoch && !disposed) {
+      if (ownership.owns(owner) && !disposed) {
         syncError.value = cause instanceof Error ? cause.message : '任务同步中断'
         if (busy.value) poller.retry(refreshJob, cause)
       }
     } finally {
-      if (owner === epoch) polling = false
+      if (ownership.owns(owner)) polling = false
     }
   }
   async function cancel(): Promise<void> {
@@ -212,14 +213,14 @@ export function createAudioController(deps: Dependencies) {
     )
       return
     const id = activeJob.value.id,
-      owner = epoch
+      owner = ownership.owner
     cancelling.value = true
     const cancelled = await action(async () => {
       await deps.gateway.cancel(id)
-      if (owner === epoch) await refreshJob()
+      if (ownership.owns(owner)) await refreshJob()
     })
-    if (!cancelled && owner === epoch) await refreshJob()
-    if (owner === epoch) cancelling.value = false
+    if (!cancelled && ownership.owns(owner)) await refreshJob()
+    if (ownership.owns(owner)) cancelling.value = false
   }
   async function reuse(item: AudioArtifact | AudioJob): Promise<void> {
     if (busy.value || submitting.value) return
@@ -234,7 +235,7 @@ export function createAudioController(deps: Dependencies) {
   }
   function dispose(): void {
     restorer.dispose()
-    epoch++
+    ownership.invalidate()
     disposed = true
     scope.abort()
     poller.stop()

@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { ref } from 'vue'
 import type { ModelSummary, components } from '@mlx-studio/api-client'
 import type { ModelsGateway } from '../application/ports'
@@ -25,32 +26,32 @@ export function createDraftController(deps: {
   const draftSettings = ref<Settings>(initialDraft())
   const draftSaving = ref(false)
   const draftError = ref<string | null>(null)
-  let generation = 0
+  const ownership = new Ownership()
 
   function showDraft(model: ModelSummary): void {
     if (draftSaving.value) return
-    generation += 1
+    ownership.invalidate()
     draftModel.value = model
     draftSettings.value = { ...initialDraft(model) }
     draftError.value = null
   }
   function closeDraft(): void {
     if (draftSaving.value) return
-    generation += 1
+    ownership.invalidate()
     draftModel.value = null
   }
   async function pickDraftDirectory(kind: 'mtp' | 'dflash2'): Promise<void> {
-    const ticket = ++generation
+    const ticket = ownership.claim()
     try {
       const path = await deps.pickDirectory()
-      if (ticket !== generation || !draftModel.value || draftSaving.value) return
+      if (!ownership.owns(ticket) || !draftModel.value || draftSaving.value) return
       if (path)
         draftSettings.value = {
           ...draftSettings.value,
           [kind === 'mtp' ? 'mtpPath' : 'dflashPath']: path,
         }
     } catch (cause) {
-      if (ticket === generation && draftModel.value) {
+      if (ownership.owns(ticket) && draftModel.value) {
         draftError.value = cause instanceof Error ? cause.message : '选择目录失败'
       }
     }
@@ -71,7 +72,7 @@ export function createDraftController(deps: {
       draftError.value = '请选择所用方案的本地草稿目录'
       return false
     }
-    generation += 1
+    ownership.invalidate()
     draftSaving.value = true
     draftError.value = null
     try {

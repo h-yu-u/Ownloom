@@ -34,7 +34,7 @@
 
 异步界面区分初次加载、空结果、成功、失败、取消与必要的部分可用状态。读取失败不能显示成成功空列表；取消不应无限停在 `cancelling`。
 
-每个异步资源都要回答：谁创建、谁释放、如何处理晚到结果、如何恢复。页面释放观察者和用户取消任务是不同操作。进程、定时器、流连接、Object URL、临时文件和事件订阅都必须显式清理。
+每个异步资源都要回答：谁创建、谁释放、如何处理晚到结果、如何恢复。前端的晚到结果统一用 [Ownership](../apps/desktop/src/shared/lib/ownership.ts) 判断归属：开始工作时用 `claim()` 取代旧工作或用 `owner` 加入当前范围，写入状态前用 `owns()` 检查，重置、切换范围或释放时调用 `invalidate()`。源码检查拒绝桌面前端新增 `epoch`、`generation` 这类手写计数器。页面释放观察者和用户取消任务是不同操作。进程、定时器、流连接、Object URL、临时文件和事件订阅都必须显式清理。
 
 模型能力来自 Manifest 和适配器契约，不按目录名或型号字符串猜测。未知、部分支持、不兼容和资源损坏要能区分。推理、持久化和文件发布的先后约束见对应子系统，不用 UI 状态代替后端终态。
 
@@ -62,7 +62,7 @@
 
 扩展模块的局部例外保留原有资源连续性理由：`guardedTransport`、`mcpResources`、`openPi` 同时维持 SDK 回调、连接代际、准入与 awaitable close；`ResourceResolver.resolve`、`Extensions.dispatch` 负责单一快照推导或协议分派；`AgentChat.execute` 连续处理审批、Pi 订阅与 finally 清理；扩展 controller 工厂、`McpServerForm.save` 和 composition root 保留局部响应式状态及装配。具体实现入口见[扩展参考](subsystems/extensions.md)。这些例外不豁免类型、依赖边界、文件硬上限与行为回归，新增职责仍须拆分。
 
-[源码检查器](../scripts/checks/check-source-quality.mjs)执行文件硬上限和公共样式归属；函数长度、嵌套复杂度和例外合理性仍由评审负责。
+[源码检查器](../scripts/checks/check-source-quality.mjs)执行文件硬上限、公共样式归属和桌面前端的归属计数器规则；函数长度、嵌套复杂度和例外合理性仍由评审负责。
 
 ## 测试与证据
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Ownership } from '../../../shared/lib/ownership'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { NButton, NPopover, NSelect, NSpace, NAlert, NInput } from 'naive-ui'
 import type { ExtensionScope, ExtensionSelection } from '@mlx-studio/api-client'
@@ -50,13 +51,13 @@ watch(
   },
   { flush: 'sync' },
 )
-let generation = 0
+const ownership = new Ownership()
 watch(
   () => props.scope,
   (scope) => {
-    const owner = ++generation
+    const owner = ownership.claim()
     void state.load(scope).then(() => {
-      if (owner === generation && state.catalog.value && !state.error.value)
+      if (ownership.owns(owner) && state.catalog.value && !state.error.value)
         emit('change', {
           skillIds: [...state.selection.value.skillIds],
           toolIds: [...state.selection.value.toolIds],

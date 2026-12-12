@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { ref } from 'vue'
 import type {
   ExtensionCatalog,
@@ -22,19 +23,19 @@ export function createExtensionsController(
     inspection = ref<SkillInspection | null>(null),
     importPreview = ref<SkillInspection | null>(null)
   let importRequest: SkillImportRequest | undefined
-  let epoch = 0
+  const ownership = new Ownership()
   async function run<T>(action: () => Promise<T>): Promise<T | undefined> {
-    const owner = epoch
+    const owner = ownership.owner
     pending.value = true
     error.value = ''
     try {
       const result = await action()
-      return owner === epoch ? result : undefined
+      return ownership.owns(owner) ? result : undefined
     } catch (cause) {
-      if (owner === epoch) error.value = extensionError(cause)
+      if (ownership.owns(owner)) error.value = extensionError(cause)
       return undefined
     } finally {
-      if (owner === epoch) pending.value = false
+      if (ownership.owns(owner)) pending.value = false
     }
   }
   async function load(): Promise<void> {
@@ -43,15 +44,15 @@ export function createExtensionsController(
       catalog.value = value
   }
   async function test(server: ExtensionServer): Promise<void> {
-    const owner = epoch
+    const owner = ownership.owner
     const first = await run(() => gateway.test(server.id, server.revision))
     if (!first) return
     operation.value = first
     operations.value[server.id] = first
     operationRevisions.value[server.id] = server.revision
-    while (owner === epoch && operation.value?.state === 'running') {
+    while (ownership.owns(owner) && operation.value?.state === 'running') {
       await new Promise((resolve) => setTimeout(resolve, 300))
-      if (owner !== epoch) return
+      if (!ownership.owns(owner)) return
       const next = await run(() => gateway.operation(first.id))
       if (!next) return
       operation.value = next
@@ -128,7 +129,7 @@ export function createExtensionsController(
       }
     },
     dispose() {
-      epoch++
+      ownership.invalidate()
       pending.value = false
     },
   }

@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { ref, computed } from 'vue'
 import type { components } from '@mlx-studio/api-client'
 import type { ModelsGateway } from '../application/ports'
@@ -26,22 +27,22 @@ export function createModelsController(deps: ModelsDependencies) {
   const downloadError = ref<string | null>(null)
   const lastDownloadedRepoId = ref<string | null>(null)
   const downloadQueuedRepoId = ref<string | null>(null)
-  let catalogRequest = 0
+  const catalogReads = new Ownership()
 
   async function searchCatalog(query = ''): Promise<void> {
-    const request = ++catalogRequest
+    const request = catalogReads.claim()
     catalogQuery.value = query.trim().slice(0, 100)
     catalogLoading.value = true
     catalogError.value = null
     try {
       const result = await deps.gateway.catalog(catalogQuery.value)
-      if (request === catalogRequest) catalog.value = result
+      if (catalogReads.owns(request)) catalog.value = result
     } catch (cause) {
-      if (request !== catalogRequest) return
+      if (!catalogReads.owns(request)) return
       catalog.value = []
       catalogError.value = cause instanceof Error ? cause.message : '读取 Hugging Face 模型失败'
     } finally {
-      if (request === catalogRequest) catalogLoading.value = false
+      if (catalogReads.owns(request)) catalogLoading.value = false
     }
   }
 

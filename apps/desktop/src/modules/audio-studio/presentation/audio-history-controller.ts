@@ -1,3 +1,4 @@
+import { Ownership } from '../../../shared/lib/ownership'
 import { createArtifactHistory } from '../../../capabilities/media'
 import type { FileExportResult } from '../../../shared/lib/file-export'
 import type { AudioGateway } from '../application/ports'
@@ -12,18 +13,18 @@ export function createAudioHistoryController(deps: {
     export: deps.exportAudio,
   })
   const removing = new Set<string>()
-  let generation = 0
+  const ownership = new Ownership()
   async function remove(id: string): Promise<boolean> {
     if (removing.has(id)) return false
     removing.add(id)
-    const owner = generation
+    const owner = ownership.owner
     try {
       await deps.gateway.deleteArtifact(id)
       history.forget(id)
-      if (owner === generation) await history.loadHistory(true)
+      if (ownership.owns(owner)) await history.loadHistory(true)
       return true
     } catch (cause) {
-      if (owner === generation) deps.onError(cause)
+      if (ownership.owns(owner)) deps.onError(cause)
       return false
     } finally {
       removing.delete(id)
@@ -33,11 +34,11 @@ export function createAudioHistoryController(deps: {
     ...history,
     remove,
     activate: () => {
-      generation++
+      ownership.invalidate()
       history.activate()
     },
     dispose: () => {
-      generation++
+      ownership.invalidate()
       history.dispose()
     },
   }
