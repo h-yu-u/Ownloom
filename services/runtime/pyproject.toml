@@ -56,3 +56,13 @@ include = ["src"]
 
 [tool.uv]
 package = false
+
+[tool.coverage.run]
+source = ["services/runtime/src/mlx_studio_runtime"]
+data_file = ".build/coverage/runtime.coverage"
+
+[tool.coverage.report]
+# Floor at the 2026-12-12 Linux baseline (81.2%); MLX adapters and child
+# processes are not measured on Linux, so the Linux figure is a lower bound.
+fail_under = 80
+skip_empty = true
