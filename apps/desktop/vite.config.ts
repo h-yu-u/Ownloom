@@ -18,5 +18,17 @@ export default defineConfig({
       : undefined,
   },
   clearScreen: false,
-  test: { environment: 'jsdom', include: ['src/**/*.spec.ts'] },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**'],
+      exclude: ['src/**/*.spec.ts', 'src/**/*.generated.*', 'src/test-fixtures/**'],
+      reporter: ['text-summary', 'json-summary'],
+      reportsDirectory: '../../.build/coverage/frontend',
+      // About one point under the 2026-12-12 baseline; raise as coverage grows.
+      thresholds: { lines: 71, statements: 71, branches: 79, functions: 69 },
+    },
+  },
 })

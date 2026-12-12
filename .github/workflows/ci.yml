@@ -12,18 +12,18 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 11.11.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
       - run: pnpm install --frozen-lockfile
@@ -35,17 +35,90 @@ jobs:
       - run: pnpm test
       - run: pnpm build web
 
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.11.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: uv sync --project services/runtime --frozen
+      - name: Frontend coverage must not fall below its floor
+        run: pnpm --filter @mlx-studio/desktop exec vitest run --coverage
+      - name: Runtime coverage must not fall below its floor
+        env:
+          PYTHONPATH: services/runtime/src
+          UV_NO_SYNC: '1'
+        run: |
+          pnpm --filter @mlx-studio/coding-agent build
+          mkdir -p .build/coverage
+          uv run --project services/runtime --python 3.12 --with coverage==7.18.0 \
+            python -m coverage run --rcfile=services/runtime/pyproject.toml -m unittest discover -s tests
+          uv run --project services/runtime --python 3.12 --with coverage==7.18.0 \
+            python -m coverage report --rcfile=services/runtime/pyproject.toml
+          uv run --project services/runtime --python 3.12 --with coverage==7.18.0 \
+            python -m coverage json --rcfile=services/runtime/pyproject.toml -o .build/coverage/runtime.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: coverage-summary
+          path: |
+            .build/coverage/frontend/coverage-summary.json
+            .build/coverage/runtime.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  dependency-audit:
+    # Report only: each step may fail and is shown as such, but the job stays green so
+    # advisories without a compatible fix do not block unrelated PRs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 11.11.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Audit production JavaScript dependencies
+        continue-on-error: true
+        run: pnpm audit --prod --audit-level moderate
+      - name: Audit locked Runtime dependencies
+        continue-on-error: true
+        run: |
+          uv export --project services/runtime --frozen --no-hashes --no-dev --all-extras \
+            --no-emit-project > runtime-requirements.txt
+          uvx --from pip-audit==2.10.1 pip-audit -r runtime-requirements.txt --no-deps --disable-pip
+
   coding-bundle:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 11.11.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -54,7 +127,7 @@ jobs:
         run: pnpm test coding
       - name: Build and check the deployed Coding bundle
         run: pnpm build coding-bundle
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: coding-bundle-evidence
@@ -69,15 +142,15 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - name: Check installation and replacement using a signed fixture DMG
         run: python -m scripts.acceptance.verify_installer --output .build/installer/report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: installer-evidence
@@ -92,13 +165,13 @@ jobs:
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - name: Build the release Runtime with its dependency policy
         run: bash scripts/build/build-runtime.sh
       - name: Check imports and resources inside the frozen Runtime
@@ -129,14 +202,14 @@ jobs:
             --directory .build/runtime/reusable --commit "$GITHUB_SHA"
       - name: Share the verified Runtime with releases of this main commit
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: runtime-release-${{ github.sha }}-${{ github.run_attempt }}
           path: .build/runtime/reusable/
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: runtime-bundle-evidence
@@ -151,9 +224,10 @@ jobs:
     env:
       TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:

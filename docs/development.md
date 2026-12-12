@@ -67,6 +67,19 @@ pnpm build web
 
 这与 [CI quality job](../.github/workflows/ci.yml) 的基本路径一致。测试 fixture 在隔离数据库中显式登记 FakeEngine，普通运行不会自动添加 Fake 模型。非 macOS 环境没有项目使用的 Keychain 后端，也不提供正式桌面包或 MLX 推理能力。不要在这些环境运行 `bootstrap` 并假设真实引擎 extras 可用。
 
+[CI 的 `coverage` job](../.github/workflows/ci.yml)另外测量覆盖率，低于下限即失败。前端下限写在 [vite.config.ts](../apps/desktop/vite.config.ts) 的 `test.coverage.thresholds`，Runtime 下限写在 [pyproject.toml](../services/runtime/pyproject.toml) 的 `[tool.coverage.report]`。两者都设在 2026-12-12 基线附近，只用于防止覆盖率下降；覆盖率提高后可以随 PR 上调。本地复现：
+
+```bash
+pnpm --filter @mlx-studio/desktop exec vitest run --coverage
+pnpm --filter @mlx-studio/coding-agent build
+PYTHONPATH=services/runtime/src uv run --project services/runtime --python 3.12 --with coverage==7.18.0 \
+  python -m coverage run --rcfile=services/runtime/pyproject.toml -m unittest discover -s tests
+uv run --project services/runtime --python 3.12 --with coverage==7.18.0 \
+  python -m coverage report --rcfile=services/runtime/pyproject.toml
+```
+
+Linux 上无法导入 MLX 引擎，子进程（推理 Worker、附件解析）中执行的代码也不计入，因此 Runtime 数字是下限。`dependency-audit` job 用 `pnpm audit` 和 `pip-audit` 报告已知漏洞，只报告、不阻断。[Dependabot](../.github/dependabot.yml) 每周为 GitHub Actions、npm、uv 和 Cargo 依赖提交分组更新；工作流中的 Action 一律固定到提交 SHA，并在注释里标出对应版本。
+
 ## 浏览器调试
 
 `pnpm dev web` 先构建 Coding Host，再启动 Vite；它不会启动 Runtime。连接由 [runtime-bridge.ts](../apps/desktop/src/platform/runtime-bridge.ts) 读取 `VITE_RUNTIME_URL` 与 `VITE_RUNTIME_TOKEN`。
