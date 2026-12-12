@@ -12,7 +12,7 @@ export function createRuntimeController(deps: RuntimeOverviewDependencies) {
   const error = ref<string | null>(null)
   const loading = ref(false)
   const restartPending = ref(false)
-  let refreshing = false
+  let reading: Promise<void> | null = null
   const diskFree = computed(() => formatBytes(metrics.value?.disk_free_bytes))
   const memory = computed(() => formatBytes(metrics.value?.process_max_rss_bytes))
   const systemMemory = computed(() => {
@@ -33,9 +33,15 @@ export function createRuntimeController(deps: RuntimeOverviewDependencies) {
       : '—',
   )
 
-  async function load(background: boolean): Promise<void> {
-    if (refreshing) return
-    refreshing = true
+  function load(background: boolean): Promise<void> {
+    if (reading) return Promise.resolve()
+    reading = read(background).finally(() => {
+      reading = null
+    })
+    return reading
+  }
+
+  async function read(background: boolean): Promise<void> {
     loading.value = !background
     try {
       const [nextInfo, nextMetrics] = await Promise.all([
@@ -51,7 +57,6 @@ export function createRuntimeController(deps: RuntimeOverviewDependencies) {
       error.value = cause instanceof Error ? cause.message : '无法读取 Runtime 状态'
     } finally {
       loading.value = false
-      refreshing = false
     }
   }
 
@@ -67,6 +72,8 @@ export function createRuntimeController(deps: RuntimeOverviewDependencies) {
     restartPending.value = true
     try {
       await deps.gateway.restart()
+      // A read that started before the restart finished may carry the old Worker state.
+      while (reading) await reading
       await refresh()
     } finally {
       restartPending.value = false

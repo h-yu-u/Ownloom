@@ -66,18 +66,39 @@ describe('live resource overview', () => {
         }),
     )
     const first = controller.restart()
-    await Promise.resolve()
     const duplicate = controller.restart()
     expect(gateway.restart).toHaveBeenCalledOnce()
     expect(controller.restartPending.value).toBe(true)
-    finishRestart()
     await duplicate
-    expect(gateway.metrics).toHaveBeenCalledOnce()
+    finishRestart()
+    await vi.waitFor(() => expect(gateway.metrics).toHaveBeenCalledOnce())
     expect(controller.restartPending.value).toBe(true)
     await controller.restart()
     expect(gateway.restart).toHaveBeenCalledOnce()
     finishMetrics(sample)
     await first
+    expect(controller.restartPending.value).toBe(false)
+  })
+
+  it('reads Runtime state again when a background poll overlapped the restart', async () => {
+    const reads: Array<(value: RuntimeMetrics) => void> = []
+    const { controller, gateway } = setup(
+      vi.fn(() => new Promise<RuntimeMetrics>((resolve) => reads.push(resolve))),
+    )
+    gateway.restart.mockResolvedValue(undefined)
+    const poll = controller.poll()
+    const restart = controller.restart()
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(gateway.metrics).toHaveBeenCalledOnce()
+    expect(controller.restartPending.value).toBe(true)
+    reads[0]!({ ...sample, worker_restarts: 0 })
+    await poll
+    await vi.waitFor(() => expect(gateway.metrics).toHaveBeenCalledTimes(2))
+    expect(controller.loading.value).toBe(true)
+    expect(controller.restartPending.value).toBe(true)
+    reads[1]!({ ...sample, worker_restarts: 1 })
+    await restart
+    expect(controller.metrics.value?.worker_restarts).toBe(1)
     expect(controller.restartPending.value).toBe(false)
   })
 
