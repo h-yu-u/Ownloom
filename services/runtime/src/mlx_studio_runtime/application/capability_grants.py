@@ -7,37 +7,22 @@ import secrets
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from typing import Any
 
 from mlx_studio_runtime.application.builtin_tool_bridge import BuiltinToolBridge
 from mlx_studio_runtime.application.capability_ports import CapabilityLedgerPort
+from mlx_studio_runtime.application.capability_run_grant import (
+    RunGrant,
+    fault,
+    validate_run_identities,
+    validate_run_models,
+)
 from mlx_studio_runtime.application.extension_gateway import ExtensionGateway
 from mlx_studio_runtime.application.inference_service import InferenceService
 from mlx_studio_runtime.application.model_run_references import ModelRunReferences, run_model_ids
 from mlx_studio_runtime.application.ports import JobAdmission
-from mlx_studio_runtime.domain.errors import RuntimeErrorInfo, RuntimeFault
+from mlx_studio_runtime.domain.errors import RuntimeFault
 from mlx_studio_runtime.domain.models import ModelManifest
-
-
-def fault(code: str) -> RuntimeFault:
-    return RuntimeFault(RuntimeErrorInfo(code, "运行能力授权无效或已停止"))
-
-
-@dataclass
-class RunGrant:
-    run_id: str
-    snapshot: dict[str, Any]
-    model_id: str
-    generation: str
-    bootstrap: str
-    expires: float
-    cache_scope: str | None = None
-    model_identities: dict[str, str] = field(default_factory=dict)
-    voice_version: int | None = None
-    token: str | None = None
-    accepting: bool = True
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 class CapabilityGrants:
@@ -95,7 +80,7 @@ class CapabilityGrants:
             await self.extensions.validate_text(snapshot)
             if self.closing:
                 raise fault("CAPABILITY_REVOKED")
-            self._validate_models(snapshot, run["modelId"])
+            validate_run_models(self.models, self.bridge, snapshot, run["modelId"])
             prior = self.grants.get(run["id"])
             if prior:
                 if prior.snapshot["snapshotDigest"] != snapshot["snapshotDigest"]:
@@ -148,52 +133,6 @@ class CapabilityGrants:
                 self.reaper = asyncio.create_task(self._reap())
             return grant.bootstrap
 
-    def _validate_models(self, snapshot: dict[str, Any], model_id: str) -> None:
-        if model_id not in self.models or "text" not in self.models[model_id].output_modalities:
-            raise fault("MODEL_NOT_FOUND")
-        bindings = snapshot.get("mediaBindings", {})
-        for tool in snapshot["tools"]:
-            if tool["serverId"] != "builtin":
-                continue
-            if snapshot["workspace"] == "coding" and snapshot.get("mode", "develop") != "develop":
-                raise fault("READ_ONLY_MODE")
-            field_name, modality = (
-                ("imageModelId", "image")
-                if tool["originalName"] == "image_generate"
-                else ("speechModelId", "audio")
-            )
-            model = self.models.get(bindings.get(field_name, ""))
-            if not model or modality not in model.output_modalities:
-                raise fault("CAPABILITY_MODEL_REQUIRED")
-            if modality == "audio":
-                from mlx_studio_runtime.domain.speech import SpeechParameters, validate_speech
-
-                validate_speech(
-                    SpeechParameters(
-                        model.id,
-                        bindings["speechMode"],
-                        "check",
-                        speaker=bindings.get("speaker"),
-                        voice_id=bindings.get("voiceId"),
-                    ),
-                    model.speech,
-                )
-                if bindings["speechMode"] == "clone":
-                    voice = self.bridge.speech.voices.get(bindings["voiceId"])
-                    if not voice["consent"] or not str(voice["reference_text"]).strip():
-                        raise fault("VOICE_REFERENCE_INVALID")
-                    self.bridge.speech.voices.content(str(voice["reference_asset_id"]))
-
-    def _validate_identities(self, grant: RunGrant) -> None:
-        for identifier, identity in grant.model_identities.items():
-            model = self.models.get(identifier)
-            if model is None or json.dumps(model.to_dict(), sort_keys=True) != identity:
-                raise fault("CAPABILITY_MODEL_CHANGED")
-        if grant.voice_version is not None:
-            voice_id = grant.snapshot["mediaBindings"]["voiceId"]
-            if self.bridge.speech.voices.get(voice_id)["version"] != grant.voice_version:
-                raise fault("CAPABILITY_INPUT_CHANGED")
-
     async def activate(self, bootstrap: str) -> dict[str, str]:
         grant = self.pending.get(bootstrap)
         if not grant:
@@ -201,8 +140,8 @@ class CapabilityGrants:
         async with grant.lock:
             self._check(grant, active=False)
             await self.extensions.validate_text(grant.snapshot)
-            self._validate_models(grant.snapshot, grant.model_id)
-            self._validate_identities(grant)
+            validate_run_models(self.models, self.bridge, grant.snapshot, grant.model_id)
+            validate_run_identities(self.models, self.bridge, grant)
             if not grant.token:
                 grant.token = secrets.token_urlsafe(32)
                 grant.expires = self.clock() + 1200
@@ -256,7 +195,7 @@ class CapabilityGrants:
         async with grant.lock:
             self._check(grant)
             await self.extensions.validate_text(grant.snapshot)
-            self._validate_identities(grant)
+            validate_run_identities(self.models, self.bridge, grant)
             if request["model"] != grant.model_id:
                 raise fault("CAPABILITY_MODEL_NOT_ALLOWED")
             declared = {tool["function"]["name"] for tool in request.get("tools", [])}
@@ -291,7 +230,7 @@ class CapabilityGrants:
         async with grant.lock:
             self._check(grant)
             await self.extensions.validate_text(grant.snapshot)
-            self._validate_identities(grant)
+            validate_run_identities(self.models, self.bridge, grant)
             if not any(
                 tool["serverId"] == "builtin" and tool["originalName"] == action
                 for tool in grant.snapshot["tools"]

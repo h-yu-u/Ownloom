@@ -13,6 +13,7 @@ import {
 import type { SubmitOutcome } from '../../../shared/lib/submit-outcome'
 import {
   createAgentDraftMemory,
+  createAgentDraftView,
   copySelection,
   type AgentDraftMemory,
   type PendingAgentSubmission,
@@ -33,21 +34,10 @@ export function createAgentController(deps: Dependencies) {
   const sessions = ref<AgentSession[]>([]),
     sessionId = ref(memory.lastSessionId),
     modelId = ref('')
+  const { key, text, recovery, creationUncertain } = createAgentDraftView(memory, sessionId)
   const snapshot = ref<AgentChatSnapshot | null>(null),
     pending = ref(false),
     error = ref('')
-  const key = computed(() =>
-    sessionId.value ? `agent:session:${sessionId.value}` : memory.unboundKey,
-  )
-  const text = computed({
-    get: () => {
-      void memory.revision.value
-      return memory.drafts.get(key.value).text
-    },
-    set: (value: string) => {
-      memory.drafts.edit(key.value, value)
-    },
-  })
   const models = computed(() =>
     deps.models.value
       .filter((model) => model.outputModalities.includes('text'))
@@ -58,10 +48,6 @@ export function createAgentController(deps: Dependencies) {
       ['queued', 'starting', 'running', 'awaiting_approval', 'cancelling'].includes(run.status),
     ),
   )
-  const recovery = computed(() => {
-    void memory.revision.value
-    return [...memory.submissions.values()].filter((ticket) => ticket.state === 'unknown')
-  })
   const ownership = new Ownership()
   let disposed = false,
     watching: number | undefined
@@ -242,10 +228,7 @@ export function createAgentController(deps: Dependencies) {
     })
   }
   return {
-    creationUncertain: computed(() => {
-      void memory.revision.value
-      return memory.createUncertain
-    }),
+    creationUncertain,
     reviewCreation,
     sessions,
     sessionId,

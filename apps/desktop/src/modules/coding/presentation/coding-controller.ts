@@ -9,27 +9,26 @@ import { decodeCodingProjection } from '@mlx-studio/api-client'
 import { createCodingInspector } from './coding-inspector-controller'
 import { codingErrorText } from './coding-errors'
 import { modelNeedsVerification } from '../application/submit-coding-run'
-import { ensureModelCapability } from '../application/ensure-model-capability'
+import { createCodingModelCapabilities } from './coding-model-capabilities'
 import { computed, ref } from 'vue'
 import type { CodingSessionPatch } from '@mlx-studio/api-client'
 import type {
   CodingProject,
   CodingSession,
   CodingSnapshot,
-  CodingCapability,
   CodingEvent,
 } from '../application/ports'
 import { activeStatus, isVerified, type CodingMode } from '../domain/status'
 export function createCodingController(deps: CodingControllerDependencies) {
   const projects = ref<CodingProject[]>([]),
     snapshot = ref<CodingSnapshot | null>(null)
-  const capabilities = ref<CodingCapability[]>([]),
-    selectedModelId = ref(''),
+  const modelCapabilities = createCodingModelCapabilities(deps.gateway)
+  const { capabilities } = modelCapabilities
+  const selectedModelId = ref(''),
     sessionId = ref('')
   const mode = ref<CodingMode>('develop'),
     pending = ref(false),
     error = ref<string | null>(null)
-  const preparingModel = ref(false)
   const models = computed(() =>
     deps.models.value
       .filter((model) => model.outputModalities.includes('text'))
@@ -90,11 +89,9 @@ export function createCodingController(deps: CodingControllerDependencies) {
       ['running', 'awaiting_approval'].includes(active.value.status),
     error,
     guard,
-    ensure: prepareModel,
+    ensure: modelCapabilities.prepare,
     refresh,
-    invalidate: (id) => {
-      capabilities.value = capabilities.value.filter((item) => item.id !== id)
-    },
+    invalidate: modelCapabilities.forget,
     owner: () => ownership.owner,
     owns: (owner) => ownership.owns(owner) && !disposed,
   })
@@ -114,8 +111,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     } catch (cause) {
       if (!ownership.owns(owner) || disposed || valid?.() === false) return undefined
       error.value = codingErrorText(cause)
-      if (modelNeedsVerification(cause))
-        capabilities.value = capabilities.value.filter((item) => item.id !== selectedModelId.value)
+      if (modelNeedsVerification(cause)) modelCapabilities.forget(selectedModelId.value)
       return undefined
     } finally {
       pendingRequests.delete(request)
@@ -276,27 +272,8 @@ export function createCodingController(deps: CodingControllerDependencies) {
       error.value = cause instanceof Error ? cause.message : '停止失败'
     }
   }
-  async function prepareModel(id: string, force = false): Promise<void> {
-    await ensureModelCapability(
-      id,
-      {
-        gateway: deps.gateway,
-        capabilities: () => capabilities.value,
-        update: (result) => {
-          capabilities.value = [
-            ...capabilities.value.filter((item) => item.id !== result.id),
-            result,
-          ]
-        },
-        preparing: (value) => {
-          preparingModel.value = value
-        },
-      },
-      force,
-    )
-  }
   async function verifyModel(): Promise<void> {
-    await guard(() => prepareModel(selectedModelId.value, true))
+    await guard(() => modelCapabilities.prepare(selectedModelId.value, true))
   }
   function dispose(): void {
     disposed = true
@@ -321,7 +298,7 @@ export function createCodingController(deps: CodingControllerDependencies) {
     setPermissions: permissions.change,
     pending,
     error,
-    preparingModel,
+    preparingModel: modelCapabilities.preparing,
     ...inspector,
     models,
     readiness,

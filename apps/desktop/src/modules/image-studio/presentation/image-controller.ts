@@ -1,6 +1,7 @@
 import { Ownership } from '../../../shared/lib/ownership'
 import { createDraftRestorer } from '../../../shared/lib/draft-restorer'
 import { restoreImage } from '../domain/restore-image'
+import { editArtifactDraft, editingCapabilities, pickEditModel } from '../domain/edit-artifact'
 import type { FileExportResult } from '../../../shared/lib/file-export'
 import { SubmitImage } from '../application/submit-image'
 import { imageJobError, validationMessages } from './image-feedback'
@@ -205,11 +206,7 @@ export function createImageController(deps: ImageDependencies) {
         const available = await Promise.allSettled(ids.map((id) => deps.gateway.metadata(id)))
         return restoreImage(
           item,
-          imageModels.value.map((model) => ({
-            id: model.id,
-            imageEditing: model.capabilities.imageEditing === true,
-            inpainting: model.capabilities.inpainting === true,
-          })),
+          editingCapabilities(imageModels.value),
           new Set(ids.filter((_, index) => available[index]?.status === 'fulfilled')),
         )
       })
@@ -228,13 +225,7 @@ export function createImageController(deps: ImageDependencies) {
       preparingEdit.value
     )
       return
-    const model =
-      imageModels.value.find(
-        (entry) => entry.id === form.value.modelId && entry.capabilities.imageEditing,
-      ) ??
-      imageModels.value.find(
-        (entry) => entry.source !== 'builtin' && entry.capabilities.imageEditing,
-      )
+    const model = pickEditModel(imageModels.value, form.value.modelId)
     if (!model) {
       error.value = '请先导入支持图片编辑的完整模型。'
       return
@@ -244,18 +235,7 @@ export function createImageController(deps: ImageDependencies) {
     try {
       const blob = await deps.gateway.image(item.id, scope.signal)
       if (!ownership.owns(owner) || disposed) return
-      form.value = {
-        ...form.value,
-        modelId: model.id,
-        mode: 'edit',
-        prompt: '',
-        referenceIds: [],
-        maskId: null,
-        strength: 1,
-        width: item.width,
-        height: item.height,
-        steps: 40,
-      }
+      form.value = editArtifactDraft(form.value, model.id, item)
       await inputs.uploadReferences([new File([blob], '原作品.png', { type: 'image/png' })])
     } catch (cause) {
       if (ownership.owns(owner) && !disposed) error.value = errorText(cause)

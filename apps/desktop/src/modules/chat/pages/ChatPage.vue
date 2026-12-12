@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { phaseLabel } from '../domain/phase-label'
 import { regenerationMode } from '../domain/answer-attempt'
-import { NAlert, NButton, NDrawer, NDrawerContent, NSelect, useMessage } from 'naive-ui'
+import { NButton, NDrawer, NDrawerContent, NSelect, useMessage } from 'naive-ui'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -15,6 +15,8 @@ import type { MessageSource } from '../domain/message-source'
 import type { ChatMessage } from '../domain/chat-state'
 import ChatInspector from '../components/ChatInspector.vue'
 import ChatMessageList from '../components/ChatMessageList.vue'
+import ChatHistoryLoader from '../components/ChatHistoryLoader.vue'
+import ChatRecoveryActions from '../components/ChatRecoveryActions.vue'
 import { useRuntimeStore } from '../../../capabilities/runtime'
 import { useChatStore } from '../stores/chat.store'
 const store = useChatStore()
@@ -208,16 +210,13 @@ async function continueReply(): Promise<void> {
       </div>
     </header>
     <section class="chat-stage" :class="{ 'is-new': !state.messages.length }" aria-label="对话">
-      <NButton
+      <ChatHistoryLoader
         v-if="store.nextCursor"
+        :error="store.historyError"
         :loading="store.historyLoading"
-        :disabled="pending || store.historyLoading"
-        @click="store.loadMore"
-        >{{ store.historyError ? '重试加载更早消息' : '加载更早消息' }}</NButton
-      >
-      <NAlert v-if="store.historyError" type="error" role="alert">
-        无法加载更早消息：{{ store.historyError }}
-      </NAlert>
+        :disabled="pending"
+        @load="store.loadMore"
+      />
       <ChatMessageList
         :messages="state.messages"
         :total-count="state.messages.length"
@@ -231,26 +230,12 @@ async function continueReply(): Promise<void> {
         @regenerate="retryAnswer('regenerate', $event)"
       />
       <p v-if="busy" role="status">{{ phaseText }}</p>
-      <div v-if="state.status === 'error' && state.messages.some((item) => item.role === 'user')">
-        <NButton
-          v-if="state.errorCode?.startsWith('WEB_')"
-          :disabled="busy || pending"
-          @click="retryAnswer('refresh_web')"
-          >重试联网</NButton
-        >
-        <NButton
-          v-if="state.errorCode?.startsWith('WEB_')"
-          :disabled="busy || pending"
-          @click="retryAnswer('local_only')"
-          >使用本地资料回答</NButton
-        >
-      </div>
-      <p v-if="state.errorCode?.includes('CONTEXT')" role="status">
-        请减少资料、调整输出长度或选择更大上下文的模型。
-      </p>
-      <NButton v-if="state.errorCode?.startsWith('MODEL_')" @click="router.push('/models')"
-        >选择或重新加载模型</NButton
-      >
+      <ChatRecoveryActions
+        :state="state"
+        :disabled="busy || pending"
+        @retry="retryAnswer"
+        @models="router.push('/models')"
+      />
       <ChatComposer
         v-model:draft="draft"
         :attachments="drafts.draft.attachments"
