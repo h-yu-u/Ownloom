@@ -219,7 +219,9 @@ install_app() {
   say "Installed $version at $target"
   say 'Open Ownloom from your Applications folder, then download or import a model in Models.'
   if [ "$signing" = ad-hoc ] || [ "$notarized" != true ]; then
-    say 'This release is not Apple notarized. macOS may require approval in System Settings > Privacy & Security.'
+    # curl sets no quarantine attribute, so Gatekeeper will not assess this copy on first launch.
+    say 'This release is ad-hoc signed and not Apple notarized. The installer checked the release checksums;'
+    say 'macOS does not run its first-launch notarization check for apps installed from Terminal.'
   fi
 }
 
