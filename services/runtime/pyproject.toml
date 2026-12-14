@@ -34,7 +34,7 @@ audio = [
 
 [dependency-groups]
 build = [
-    "pyinstaller==6.16.0",
+    "pyinstaller==6.22.3",
 ]
 dev = [
   "numpy>=2,<3",
